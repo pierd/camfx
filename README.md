@@ -1,0 +1,45 @@
+# CamFX
+
+A personal macOS virtual camera. It lives in the menu bar and adds a **“CamFX Camera”** to the system camera list.
+Pick that camera in Zoom, Meet, FaceTime and other video apps to get:
+
+- **Background replacement**: original, blur, image, or a **live screen share** behind you. In the small presenter layouts you appear in a corner over your screen.
+- **Callouts**: big banners in front of you (“TOO LOW LEVEL”, “+1”, “BRB ☕️”…). You can edit them in Settings and toggle them from anywhere with **⌃⌥1…9**. **⌃⌥0** hides the current one.
+- **Effects**: 🎆 fireworks (**⌃⌥F**) and 🎉 confetti (**⌃⌥C**).
+- **Name banner**: a lower-third with your name and title.
+
+## How it works
+
+```
+ physical camera ──► CamFX.app (menu bar) ─────────────────────────► CoreMediaIO camera extension ──► Zoom / Meet / …
+                     AVCapture → Vision person segmentation           (system extension, "CamFX Camera")
+ screen ──(SCK)───►  → Core Image compositing → CG overlays ── sink ─► source stream
+```
+
+- `Extension/` is a CoreMediaIO **Camera Extension** (macOS 12.3+). It provides one device with a *source* stream (what apps see) and a *sink* stream (what the app writes into). If no frames arrive, it shows a placeholder.
+- `App/` is the menu bar app. The real camera runs **only while an app is using CamFX Camera**, or while the preview window is open. The extension reports its client count through a custom CMIO property.
+- `Shared/` holds constants used by both.
+
+## Build & install
+
+Requirements: Xcode, `brew install xcodegen`, and an Apple Developer team. System extensions need a paid membership. The team ID is set in `project.yml`.
+
+```sh
+make install    # generates the Xcode project, builds, copies to /Applications, launches
+```
+
+On first launch:
+1. macOS asks you to allow the system extension. Go to **System Settings → General → Login Items & Extensions → Camera Extensions** and turn on CamFX.
+2. Allow **Camera** access. Allow **Screen Recording** too if you use the screen background.
+3. In your video app, choose **CamFX Camera**.
+
+Every `make install` stamps a new build number, so macOS replaces the installed extension.
+If the camera seems stuck on an old version, quit the video app and reopen it.
+
+Other targets: `make logs` (streams the app and extension logs), `make clean`.
+
+## Notes
+
+- Video apps mirror *your own* self-view, so text appears reversed there. Other people see it the right way round. Leave “Mirror output” off.
+- Hotkeys use Carbon `RegisterEventHotKey`, so no Accessibility permission is needed.
+- To uninstall: menu → **Virtual Camera → Uninstall**, quit, then delete `/Applications/CamFX.app`.

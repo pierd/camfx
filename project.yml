@@ -1,0 +1,74 @@
+name: CamFX
+options:
+  bundleIdPrefix: studio.lessismore
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: 5P2K9N9R95
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  CamFX:
+    type: application
+    platform: macOS
+    sources: [App, Shared]
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.lessismore.camfx
+        PRODUCT_NAME: CamFX
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.video
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: CamFX
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSCameraUsageDescription: CamFX reads your camera to apply backgrounds and effects for the CamFX virtual camera.
+        NSScreenCaptureUsageDescription: CamFX can use your screen as the virtual camera background.
+    entitlements:
+      path: App/CamFX.entitlements
+      properties:
+        com.apple.developer.system-extension.install: true
+        com.apple.security.device.camera: true
+        com.apple.security.application-groups:
+          - $(TeamIdentifierPrefix)studio.lessismore.camfx
+    dependencies:
+      - target: CamFXExtension
+
+  CamFXExtension:
+    type: system-extension
+    platform: macOS
+    sources: [Extension, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: studio.lessismore.camfx.extension
+        PRODUCT_NAME: studio.lessismore.camfx.extension
+        SKIP_INSTALL: YES
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: CamFX Camera
+        CFBundlePackageType: $(PRODUCT_BUNDLE_PACKAGE_TYPE)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSSystemExtensionUsageDescription: Provides the "CamFX Camera" virtual camera.
+        CMIOExtension:
+          CMIOExtensionMachServiceName: $(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+    entitlements:
+      path: Extension/CamFXExtension.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups:
+          - $(TeamIdentifierPrefix)studio.lessismore.camfx
