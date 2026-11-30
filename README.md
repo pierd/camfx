@@ -25,7 +25,7 @@ Pick that camera in Zoom, Meet, FaceTime and other video apps to get:
 Requirements: Xcode, `brew install xcodegen`, and an Apple Developer team. System extensions need a paid membership. The team ID is set in `project.yml`.
 
 ```sh
-make install    # generates the Xcode project, builds, copies to /Applications, launches
+make install    # registers this Mac with your team if needed, generates the Xcode project, builds, copies to /Applications, launches
 ```
 
 On first launch:

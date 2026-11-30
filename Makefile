@@ -12,10 +12,8 @@ project:
 
 build: project
 	xcodebuild -project $(APP).xcodeproj -scheme $(APP) -configuration $(CONFIG) \
-		-derivedDataPath $(DERIVED) -allowProvisioningUpdates \
-		CURRENT_PROJECT_VERSION=$(BUILD_NUM) build | xcbeautify 2>/dev/null || \
-	xcodebuild -project $(APP).xcodeproj -scheme $(APP) -configuration $(CONFIG) \
-		-derivedDataPath $(DERIVED) -allowProvisioningUpdates \
+		-derivedDataPath $(DERIVED) -destination "platform=macOS,arch=arm64" \
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration \
 		CURRENT_PROJECT_VERSION=$(BUILD_NUM) build -quiet
 
 # System extensions can only be activated from an app in /Applications.
