@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Small floating panel (⌃⌥0) to type a one-off callout and pick its colour.
+/// Small floating panel (⌃⌥0): pick a saved callout, or type a one-off one and pick its colour.
 @MainActor
 final class QuickCalloutPanel {
     private var panel: NSPanel?
@@ -36,7 +36,7 @@ final class QuickCalloutPanel {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 160),
                             styleMask: [.titled, .closable, .fullSizeContentView],
                             backing: .buffered, defer: false)
-        panel.title = "Custom Callout"
+        panel.title = "Callouts"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isFloatingPanel = true
@@ -64,7 +64,12 @@ private struct QuickCalloutView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Callout text", text: $text)
+            if !state.callouts.isEmpty {
+                savedCallouts
+                Divider()
+            }
+
+            TextField("Custom callout text", text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 22, weight: .bold))
                 .focused($focused)
@@ -103,7 +108,7 @@ private struct QuickCalloutView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }
-            Text("Enter shows it · Esc cancels · tip: ⌃⌥H hides the current callout")
+            Text("Click a saved callout (or ⌘1…9) · type text + Enter for a custom one · Esc cancels · ⌃⌥H hides")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
@@ -112,11 +117,55 @@ private struct QuickCalloutView: View {
         .onAppear { focused = true }
     }
 
+    private var savedCallouts: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 8)], alignment: .leading, spacing: 8) {
+            ForEach(Array(state.callouts.enumerated()), id: \.element.id) { index, callout in
+                Button {
+                    state.toggle(callout)
+                    close()
+                } label: {
+                    HStack(spacing: 6) {
+                        if index < 9 {
+                            Text("\(index + 1)")
+                                .font(.caption.monospacedDigit().bold())
+                                .opacity(0.7)
+                        }
+                        Text(callout.text)
+                            .font(.system(size: 12, weight: .heavy))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .foregroundStyle(Color(cgColor: callout.style.textColor))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color(cgColor: callout.style.color)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(index < 9 ? "⌃⌥\(index + 1) from anywhere, ⌘\(index + 1) here" : callout.text)
+                .modifier(DigitShortcut(index: index))
+            }
+        }
+    }
+
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func showCallout() {
         guard !trimmed.isEmpty else { return }
         state.showCustomCallout(text: trimmed, style: style)
         close()
+    }
+}
+
+/// ⌘1…9 inside the panel for the first nine saved callouts.
+private struct DigitShortcut: ViewModifier {
+    let index: Int
+    func body(content: Content) -> some View {
+        if index < 9 {
+            content.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+        } else {
+            content
+        }
     }
 }

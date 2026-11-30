@@ -48,7 +48,7 @@ struct MenuContent: View {
                     .keyboardShortcut(index < 9 ? KeyEquivalent(Character("\(index + 1)")) : nil, modifiers: [.control, .option])
             }
             Divider()
-            Button("Custom Callout…") { state.showQuickCallout() }
+            Button("Callout Picker…") { state.showQuickCallout() }
                 .keyboardShortcut("0", modifiers: [.control, .option])
             Button("Hide Callout") { state.hideCallout() }
                 .keyboardShortcut("h", modifiers: [.control, .option])
