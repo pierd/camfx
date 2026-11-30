@@ -3,8 +3,8 @@
 A personal macOS virtual camera. It lives in the menu bar and adds a **“CamFX Camera”** to the system camera list.
 Pick that camera in Zoom, Meet, FaceTime and other video apps to get:
 
-- **Background replacement**: original, blur, image, or a **live screen share** behind you. In the small presenter layouts you appear in a corner over your screen.
-- **Callouts**: big banners in front of you (“TOO LOW LEVEL”, “+1”, “BRB ☕️”…). You can edit them in Settings and toggle them from anywhere with **⌃⌥1…9**. **⌃⌥0** hides the current one.
+- **Background replacement**: original, blur, image, or a **live screen share** of a whole display or a single app window. In the small presenter layouts you appear in a corner over it.
+- **Callouts**: big banners in front of you (“TOO LOW LEVEL”, “+1”, “BRB ☕️”…). You can edit them in Settings and toggle them from anywhere with **⌃⌥1…9**. **⌃⌥0** opens a quick panel to type a one-off callout and pick its colour (Enter shows it). **⌃⌥H** hides the current one.
 - **Effects**: 🎆 fireworks (**⌃⌥F**) and 🎉 confetti (**⌃⌥C**).
 - **Name banner**: a lower-third with your name and title.
 

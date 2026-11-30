@@ -22,6 +22,8 @@ final class AppState: ObservableObject {
     let extensionManager = ExtensionManager()
     let preview = PreviewModel()
     private let hotKeys = HotKeys()
+    private let quickCallout = QuickCalloutPanel()
+    private var lastWindowRefresh = Date.distantPast
     private let defaults = UserDefaults.standard
     private var timer: Timer?
     private var screenTask: Task<Void, Never>?
@@ -41,12 +43,16 @@ final class AppState: ObservableObject {
     @Published var callouts: [Callout] { didSet { saveCallouts() } }
     @Published var imagePath: String? { didSet { defaults.set(imagePath, forKey: "imagePath"); loadBackgroundImage() } }
     @Published var cameraID: String? { didSet { defaults.set(cameraID, forKey: "cameraID"); pipeline.camera.select(cameraID: cameraID) } }
-    @Published var displayID: CGDirectDisplayID? { didSet { defaults.set(displayID.map { Int($0) }, forKey: "displayID"); reconcile() } }
+    /// nil = main display.
+    @Published var screenSource: ScreenSource? { didSet { defaults.set(screenSource?.storageKey, forKey: "screenSource"); reconcile() } }
+    @Published var lastCustomText: String { didSet { defaults.set(lastCustomText, forKey: "lastCustomText") } }
+    @Published var lastCustomStyle: CalloutStyle { didSet { defaults.set(lastCustomStyle.rawValue, forKey: "lastCustomStyle") } }
 
     // MARK: Runtime state
 
     @Published private(set) var cameras: [CameraInfo] = []
     @Published private(set) var displays: [DisplayInfo] = []
+    @Published private(set) var windows: [WindowInfo] = []
     @Published private(set) var sinkConnected = false
     @Published private(set) var clients: Int?
     @Published private(set) var cameraRunning = false
@@ -81,7 +87,9 @@ final class AppState: ObservableObject {
         calloutDuration = defaults.object(forKey: "calloutDuration") as? Double ?? 5
         imagePath = defaults.string(forKey: "imagePath")
         cameraID = defaults.string(forKey: "cameraID")
-        displayID = (defaults.object(forKey: "displayID") as? Int).map { CGDirectDisplayID($0) }
+        screenSource = defaults.string(forKey: "screenSource").flatMap(ScreenSource.init(storageKey:))
+        lastCustomText = defaults.string(forKey: "lastCustomText") ?? ""
+        lastCustomStyle = CalloutStyle(rawValue: defaults.string(forKey: "lastCustomStyle") ?? "") ?? .red
         if let data = defaults.data(forKey: "callouts"), let saved = try? JSONDecoder().decode([Callout].self, from: data) {
             callouts = saved
         } else {
@@ -147,6 +155,34 @@ final class AppState: ObservableObject {
     func trigger(_ effect: EffectKind) { pipeline.overlay.trigger(effect) }
     func toggle(_ callout: Callout) { pipeline.overlay.toggle(callout) }
     func hideCallout() { pipeline.overlay.hideCallout() }
+    func showQuickCallout() { quickCallout.show(state: self) }
+
+    func showCustomCallout(text: String, style: CalloutStyle) {
+        lastCustomText = text
+        lastCustomStyle = style
+        pipeline.overlay.show(Callout(text: text, style: style))
+    }
+
+    /// Re-reads the list of shareable windows (async; needs Screen Recording permission).
+    func refreshWindows() {
+        lastWindowRefresh = Date()
+        Task {
+            let list = await WindowInfo.all()
+            if self.windows != list { self.windows = list }
+        }
+    }
+
+    /// Label for the current screen source, for menus.
+    var screenSourceLabel: String {
+        switch screenSource {
+        case .none: return "Main Display"
+        case .display(let id): return displays.first { $0.id == id }?.name ?? "Display"
+        case .window(let id, let bundleID):
+            return windows.first { $0.id == id }?.label
+                ?? windows.first { $0.bundleID == bundleID }.map { "\($0.appName) (any window)" }
+                ?? "Window (\(bundleID))"
+        }
+    }
 
     func chooseImage() {
         NSApp.activate(ignoringOtherApps: true)
@@ -232,7 +268,7 @@ final class AppState: ObservableObject {
     }
 
     private func registerHotKeys() {
-        // ⌃⌥1…9 → callout N, ⌃⌥0 → hide callout, ⌃⌥F fireworks, ⌃⌥C confetti
+        // ⌃⌥1…9 → callout N, ⌃⌥0 → custom callout, ⌃⌥H hide, ⌃⌥F fireworks, ⌃⌥C confetti
         for (index, keyCode) in HotKeys.digitKeyCodes.enumerated() {
             hotKeys.register(keyCode: keyCode) { [weak self] in
                 MainActor.assumeIsolated {
@@ -241,7 +277,8 @@ final class AppState: ObservableObject {
                 }
             }
         }
-        hotKeys.register(keyCode: kVK_ANSI_0) { [weak self] in MainActor.assumeIsolated { self?.hideCallout() } }
+        hotKeys.register(keyCode: kVK_ANSI_0) { [weak self] in MainActor.assumeIsolated { self?.showQuickCallout() } }
+        hotKeys.register(keyCode: kVK_ANSI_H) { [weak self] in MainActor.assumeIsolated { self?.hideCallout() } }
         hotKeys.register(keyCode: kVK_ANSI_F) { [weak self] in MainActor.assumeIsolated { self?.trigger(.fireworks) } }
         hotKeys.register(keyCode: kVK_ANSI_C) { [weak self] in MainActor.assumeIsolated { self?.trigger(.confetti) } }
     }
@@ -261,14 +298,17 @@ final class AppState: ObservableObject {
             cameraRunning = shouldRun
         }
 
-        let wantedDisplay: CGDirectDisplayID? = (shouldRun && background == .screen)
-            ? (displayID ?? displays.first?.id ?? CGMainDisplayID())
+        let wanted: ScreenSource? = (shouldRun && background == .screen)
+            ? (screenSource ?? .display(CGMainDisplayID()))
             : nil
+        if background == .screen, Date().timeIntervalSince(lastWindowRefresh) > 5 {
+            refreshWindows()
+        }
         let previous = screenTask
         let screen = pipeline.screen
         screenTask = Task {
             await previous?.value
-            await screen.apply(displayID: wantedDisplay)
+            await screen.apply(source: wanted)
             let error = screen.lastError
             await MainActor.run { if self.screenError != error { self.screenError = error } }
         }

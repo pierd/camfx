@@ -23,11 +23,9 @@ struct MenuContent: View {
         if state.background == .screen, state.screenError != nil {
             Button("Open Screen Recording Settings…") { state.openScreenRecordingSettings() }
         }
-        if state.background == .screen, state.displays.count > 1 {
-            Picker("Screen", selection: $state.displayID) {
-                ForEach(state.displays) { Text($0.name).tag(Optional($0.id)) }
-            }
-            .pickerStyle(.menu)
+        if state.background == .screen {
+            ScreenSourcePicker(state: state, title: "Share: \(state.screenSourceLabel)")
+                .pickerStyle(.menu)
         }
         if state.background != .none {
             Picker("Presenter", selection: $state.layout) {
@@ -50,8 +48,10 @@ struct MenuContent: View {
                     .keyboardShortcut(index < 9 ? KeyEquivalent(Character("\(index + 1)")) : nil, modifiers: [.control, .option])
             }
             Divider()
-            Button("Hide Callout") { state.hideCallout() }
+            Button("Custom Callout…") { state.showQuickCallout() }
                 .keyboardShortcut("0", modifiers: [.control, .option])
+            Button("Hide Callout") { state.hideCallout() }
+                .keyboardShortcut("h", modifiers: [.control, .option])
         }
         Menu("Effects") {
             Button("🎆 Fireworks") { state.trigger(.fireworks) }
@@ -86,6 +86,34 @@ private extension View {
     @ViewBuilder
     func keyboardShortcut(_ key: KeyEquivalent?, modifiers: EventModifiers) -> some View {
         if let key { keyboardShortcut(key, modifiers: modifiers) } else { self }
+    }
+}
+
+// MARK: - Screen share source
+
+/// Main display, other displays, or a single app window.
+struct ScreenSourcePicker: View {
+    @ObservedObject var state: AppState
+    let title: String
+
+    var body: some View {
+        Picker(title, selection: $state.screenSource) {
+            Text("Main Display").tag(ScreenSource?.none)
+            if state.displays.count > 1 {
+                Section("Displays") {
+                    ForEach(state.displays) { Text($0.name).tag(Optional(ScreenSource.display($0.id))) }
+                }
+            }
+            Section("Windows") {
+                ForEach(state.windows) { w in
+                    Text(w.label).tag(Optional(ScreenSource.window(w.id, bundleID: w.bundleID)))
+                }
+                // Keep a selected window that's currently not listed (closed/minimized) selectable.
+                if case .window(let id, _) = state.screenSource, !state.windows.contains(where: { $0.id == id }) {
+                    Text(state.screenSourceLabel).tag(state.screenSource)
+                }
+            }
+        }
     }
 }
 
@@ -124,9 +152,13 @@ struct SettingsView: View {
                         }
                     }
                     if state.background == .screen {
-                        Picker("Screen", selection: $state.displayID) {
-                            Text("Main").tag(CGDirectDisplayID?.none)
-                            ForEach(state.displays) { Text($0.name).tag(Optional($0.id)) }
+                        HStack {
+                            ScreenSourcePicker(state: state, title: "Share")
+                            Button { state.refreshWindows() } label: { Image(systemName: "arrow.clockwise") }
+                                .buttonStyle(.borderless).help("Refresh window list")
+                        }
+                        if state.screenError != nil {
+                            Button("Open Screen Recording Settings…") { state.openScreenRecordingSettings() }
                         }
                     }
                     if state.background != .none {
@@ -168,7 +200,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Callouts")
                 } footer: {
-                    Text("⌃⌥1…9 toggles a callout from anywhere, ⌃⌥0 hides it. ⌃⌥F fireworks, ⌃⌥C confetti.")
+                    Text("From anywhere: ⌃⌥1…9 toggles a callout, ⌃⌥0 types a custom one, ⌃⌥H hides it. ⌃⌥F fireworks, ⌃⌥C confetti.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -210,6 +242,7 @@ struct SettingsView: View {
                 Button("🎆 Fireworks") { state.trigger(.fireworks) }
                 Button("🎉 Confetti") { state.trigger(.confetti) }
                 Spacer()
+                Button("Custom…") { state.showQuickCallout() }
                 Button("Hide Callout") { state.hideCallout() }
             }
         }

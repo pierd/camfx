@@ -73,6 +73,11 @@ final class OverlayRenderer {
         }
     }
 
+    /// Shows a callout (replacing any current one).
+    func show(_ newCallout: Callout) {
+        lock.withLock { callout = (CACurrentMediaTime(), newCallout) }
+    }
+
     func hideCallout() {
         lock.withLock { callout = nil }
     }
