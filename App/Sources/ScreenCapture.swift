@@ -24,13 +24,25 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private let lock = NSLock()
     private var _latest: CVPixelBuffer?
 
+    private var _lastError: String?
+    private var failedDisplay: CGDirectDisplayID?
+    private var retryAfter = Date.distantPast
+
     var latest: CVPixelBuffer? { lock.withLock { _latest } }
+    /// Last start failure (usually missing Screen Recording permission), nil when capturing fine.
+    var lastError: String? { lock.withLock { _lastError } }
 
     /// Start capturing `displayID` (nil = stop). Calls must be serialized by the caller.
     func apply(displayID: CGDirectDisplayID?) async {
         if displayID == currentDisplay, (displayID == nil) == (stream == nil) { return }
+        // Don't hammer ScreenCaptureKit after a failure (e.g. permission denied).
+        if let displayID, displayID == failedDisplay, Date() < retryAfter { return }
         await stop()
-        guard let displayID else { return }
+        guard let displayID else {
+            lock.withLock { _lastError = nil }
+            failedDisplay = nil
+            return
+        }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else { return }
@@ -52,9 +64,14 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             try await stream.startCapture()
             self.stream = stream
             self.currentDisplay = display.displayID
-            log.info("screen capture started on display \(display.displayID)")
+            failedDisplay = nil
+            lock.withLock { _lastError = nil }
+            log.notice("screen capture started on display \(display.displayID, privacy: .public)")
         } catch {
-            log.error("screen capture failed: \(error.localizedDescription)")
+            failedDisplay = displayID
+            retryAfter = Date().addingTimeInterval(10)
+            lock.withLock { _lastError = error.localizedDescription }
+            log.error("screen capture failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

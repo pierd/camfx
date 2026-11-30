@@ -50,6 +50,8 @@ final class AppState: ObservableObject {
     @Published private(set) var sinkConnected = false
     @Published private(set) var clients: Int?
     @Published private(set) var cameraRunning = false
+    @Published private(set) var screenError: String?
+    private var deviceMissingSince: Date? = Date()
     @Published private(set) var cameraAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     @Published var previewOpen = false {
         didSet {
@@ -93,6 +95,20 @@ final class AppState: ObservableObject {
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
+        // A running process doesn't see the camera device that a replaced extension
+        // re-creates, so relaunch ourselves if we can't find it after an update.
+        extensionManager.onReplaced = { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                MainActor.assumeIsolated {
+                    guard let self, !self.pipeline.sink.connectIfNeeded() else { return }
+                    log.notice("virtual camera missing after extension update, relaunching")
+                    self.relaunch()
+                }
+            }
+        }
+        pipeline.sink.onDevicesChanged = { [weak self] in
+            MainActor.assumeIsolated { self?.reconcile() }
+        }
         pushSettings()
         pipeline.overlay.calloutDuration = calloutDuration
         pipeline.camera.select(cameraID: cameraID)
@@ -144,6 +160,18 @@ final class AppState: ObservableObject {
         }
     }
 
+    func relaunch() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+        try? task.run()
+        NSApp.terminate(nil)
+    }
+
+    func openScreenRecordingSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+    }
+
     func refreshDevices() {
         cameras = CameraCapture.availableCameras()
         displays = DisplayInfo.all()
@@ -158,8 +186,14 @@ final class AppState: ObservableObject {
         default: break
         }
         if !cameraAuthorized { return "⚠️ Camera access denied (System Settings → Privacy)" }
-        if !sinkConnected { return "Virtual camera not available yet…" }
+        if !sinkConnected {
+            if let since = deviceMissingSince, Date().timeIntervalSince(since) > 8, extensionManager.status == .active {
+                return "⚠️ Camera extension isn't running — run make force-install or restart your Mac"
+            }
+            return "Virtual camera not available yet…"
+        }
         if !enabled { return "Paused" }
+        if background == .screen, screenError != nil { return "⚠️ Screen Recording permission needed" }
         if cameraRunning {
             if let clients, clients > 0 { return "● Live — used by \(clients) app\(clients == 1 ? "" : "s")" }
             return previewOpen ? "● Previewing" : "● Live"
@@ -215,13 +249,14 @@ final class AppState: ObservableObject {
     /// Runs every second and whenever relevant settings change.
     func reconcile() {
         sinkConnected = pipeline.sink.connectIfNeeded()
+        if sinkConnected { deviceMissingSince = nil } else if deviceMissingSince == nil { deviceMissingSince = Date() }
         clients = pipeline.sink.activeClients()
 
         // If the extension can't tell us whether anyone is watching, assume yes.
         let inUse = clients.map { $0 > 0 } ?? sinkConnected
         let shouldRun = cameraAuthorized && enabled && (inUse || previewOpen)
         if shouldRun != cameraRunning {
-            log.info("camera \(shouldRun ? "start" : "stop") (clients=\(String(describing: self.clients)), preview=\(self.previewOpen))")
+            log.notice("camera \(shouldRun ? "start" : "stop", privacy: .public) (clients=\(String(describing: self.clients), privacy: .public), preview=\(self.previewOpen, privacy: .public))")
             shouldRun ? pipeline.camera.start() : pipeline.camera.stop()
             cameraRunning = shouldRun
         }
@@ -234,6 +269,8 @@ final class AppState: ObservableObject {
         screenTask = Task {
             await previous?.value
             await screen.apply(displayID: wantedDisplay)
+            let error = screen.lastError
+            await MainActor.run { if self.screenError != error { self.screenError = error } }
         }
     }
 }

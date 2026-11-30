@@ -2,10 +2,13 @@ APP        := CamFX
 CONFIG     ?= Release
 DERIVED    := build
 PRODUCT    := $(DERIVED)/Build/Products/$(CONFIG)/$(APP).app
-# A fresh build number every build so macOS replaces the installed camera extension.
-BUILD_NUM  := $(shell date +%s)
+# Build number derived from the camera extension's sources: it only changes when
+# the extension changes, so macOS only replaces the (running) extension when needed.
+# Replacing a running camera extension is flaky on recent macOS — if the camera
+# disappears after an update, run `make force-install` (or reboot).
+BUILD_NUM  ?= $(shell cat Extension/Sources/*.swift Shared/*.swift project.yml | shasum | cut -c1-7 | xargs -I{} printf '%d' 0x{})
 
-.PHONY: project build install run uninstall logs clean
+.PHONY: project build install force-install run uninstall logs clean
 
 project:
 	xcodegen generate --quiet
@@ -19,9 +22,14 @@ build: project
 # System extensions can only be activated from an app in /Applications.
 install: build
 	-pkill -x $(APP)
+	@sleep 1
 	rm -rf /Applications/$(APP).app
 	ditto "$(PRODUCT)" /Applications/$(APP).app
 	open /Applications/$(APP).app
+
+# Forces a new extension version, e.g. to recover when an update left the camera missing.
+force-install:
+	$(MAKE) install BUILD_NUM=$(shell date +%s)
 
 run:
 	open /Applications/$(APP).app

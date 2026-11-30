@@ -14,6 +14,27 @@ final class VirtualCameraSink {
 
     var isConnected: Bool { lock.withLock { queue != nil } }
 
+    /// Called (on the main queue) when CMIO's device list changes.
+    var onDevicesChanged: (() -> Void)?
+
+    init() {
+        // Listening for device-list changes also makes CMIO keep this process's
+        // device list current; without it a camera that appears after launch
+        // (e.g. extension just installed/updated) may never show up.
+        var address = CMIOObjectPropertyAddress(
+            mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
+            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+        )
+        CMIOObjectAddPropertyListenerBlock(CMIOObjectID(kCMIOObjectSystemObject), &address, DispatchQueue.main) { [weak self] _, _ in
+            log.notice("CMIO device list changed")
+            // The device can keep its object ID across an extension update while
+            // the old sink is dead, so always reconnect.
+            self?.disconnect()
+            self?.onDevicesChanged?()
+        }
+    }
+
     /// Call periodically. Connects to the sink stream if the device exists, and
     /// notices when the device disappears (e.g. extension was replaced).
     @discardableResult
@@ -23,36 +44,53 @@ final class VirtualCameraSink {
         defer { lock.unlock() }
 
         if queue != nil {
-            if found == deviceID { return true }
-            log.info("virtual camera device changed or disappeared, reconnecting")
+            if found == deviceID && !stalled { return true }
+            log.notice("virtual camera device changed or disappeared, reconnecting")
             disconnectLocked()
         }
         guard let found else { return false }
 
         let streams = streamIDs(of: found)
-        guard let sink = streams.first(where: { direction(of: $0) == 1 }) ?? (streams.count > 1 ? streams[1] : nil) else {
+        // Pick the sink by name. Note: CMIO reports the extension's *sink* as
+        // direction 0 and the *source* (what apps read) as 1, which is easy to get backwards.
+        guard let sink = streams.first(where: { stringProperty($0, CMIOObjectPropertySelector(kCMIOObjectPropertyName)) == CamFXShared.sinkStreamName })
+            ?? streams.first(where: { direction(of: $0) == 0 }) else {
+            log.error("sink stream not found among \(streams.count) streams")
             return false
         }
 
         var unmanagedQueue: Unmanaged<CMSimpleQueue>?
         let status = CMIOStreamCopyBufferQueue(sink, { _, _, _ in }, nil, &unmanagedQueue)
         guard status == noErr, let unmanagedQueue else {
-            log.error("CMIOStreamCopyBufferQueue failed: \(status)")
+            log.error("CMIOStreamCopyBufferQueue failed: \(status, privacy: .public)")
             return false
         }
         let startStatus = CMIODeviceStartStream(found, sink)
         guard startStatus == noErr else {
-            log.error("CMIODeviceStartStream failed: \(startStatus)")
+            log.error("CMIODeviceStartStream failed: \(startStatus, privacy: .public)")
             return false
         }
         deviceID = found
         streamID = sink
         queue = unmanagedQueue.takeUnretainedValue()
-        log.info("connected to CamFX sink stream")
+        log.notice("connected to CamFX sink stream \(sink, privacy: .public)")
         return true
     }
 
+    func disconnect() {
+        lock.withLock { disconnectLocked() }
+    }
+
+    /// When the queue has stayed full for a while, the extension isn't consuming
+    /// (e.g. it was replaced) and we need to reconnect.
+    private var fullSince: CFAbsoluteTime?
+    private var stalled: Bool {
+        guard let fullSince else { return false }
+        return CFAbsoluteTimeGetCurrent() - fullSince > 2
+    }
+
     private func disconnectLocked() {
+        fullSince = nil
         if queue != nil {
             CMIODeviceStopStream(deviceID, streamID)
         }
@@ -64,7 +102,12 @@ final class VirtualCameraSink {
     func send(_ pixelBuffer: CVPixelBuffer) {
         lock.lock()
         defer { lock.unlock() }
-        guard let queue, CMSimpleQueueGetCount(queue) < CMSimpleQueueGetCapacity(queue) else { return }
+        guard let queue else { return }
+        guard CMSimpleQueueGetCount(queue) < CMSimpleQueueGetCapacity(queue) else {
+            if fullSince == nil { fullSince = CFAbsoluteTimeGetCurrent() }
+            return
+        }
+        fullSince = nil
 
         var format: CMFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer, formatDescriptionOut: &format)

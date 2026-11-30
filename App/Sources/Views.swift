@@ -20,6 +20,9 @@ struct MenuContent: View {
         if state.background == .image {
             Button("Choose Background Image…") { state.chooseImage() }
         }
+        if state.background == .screen, state.screenError != nil {
+            Button("Open Screen Recording Settings…") { state.openScreenRecordingSettings() }
+        }
         if state.background == .screen, state.displays.count > 1 {
             Picker("Screen", selection: $state.displayID) {
                 ForEach(state.displays) { Text($0.name).tag(Optional($0.id)) }
@@ -69,6 +72,8 @@ struct MenuContent: View {
         Menu("Virtual Camera") {
             Button("Install / Update") { state.extensionManager.activate() }
             Button("Uninstall") { state.extensionManager.deactivate() }
+            Divider()
+            Button("Restart CamFX") { state.relaunch() }
         }
 
         Divider()

@@ -33,7 +33,7 @@ On first launch:
 2. Allow **Camera** access. Allow **Screen Recording** too if you use the screen background.
 3. In your video app, choose **CamFX Camera**.
 
-Every `make install` stamps a new build number, so macOS replaces the installed extension.
+The extension's build number is a hash of its sources, so `make install` only replaces the camera extension when its code changed. Replacing a running camera extension is flaky on macOS; if the camera disappears after an update, run `make force-install` or reboot.
 If the camera seems stuck on an old version, quit the video app and reopen it.
 
 Other targets: `make logs` (streams the app and extension logs), `make clean`.

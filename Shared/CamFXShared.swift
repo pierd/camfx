@@ -7,6 +7,9 @@ enum CamFXShared {
     /// so the app can hide its own virtual camera from the input list.
     static let deviceUID = "C4F3F0C4-CA3F-4A1E-9F00-000000C4F3F0"
 
+    static let sourceStreamName = "CamFX.Video"
+    static let sinkStreamName = "CamFX.Sink"
+
     static let width = 1280
     static let height = 720
     static let fps = 30

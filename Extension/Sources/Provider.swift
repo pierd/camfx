@@ -94,13 +94,13 @@ final class CamFXDeviceSource: NSObject, CMIOExtensionDeviceSource {
         )
 
         sourceStream = CamFXStreamSource(
-            localizedName: "CamFX.Video",
+            localizedName: CamFXShared.sourceStreamName,
             streamID: UUID(uuidString: "C4F3F0C4-CA3F-4A1E-9F00-0000000000A1")!,
             format: format,
             device: self
         )
         sinkStream = CamFXSinkStreamSource(
-            localizedName: "CamFX.Sink",
+            localizedName: CamFXShared.sinkStreamName,
             streamID: UUID(uuidString: "C4F3F0C4-CA3F-4A1E-9F00-0000000000B1")!,
             format: format,
             device: self
@@ -142,10 +142,18 @@ final class CamFXDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     // MARK: Source stream (apps reading the camera)
 
+    /// Push the new client count to every CMIO client (they cache property values).
+    private func publishClientCount(_ count: Int) {
+        device.notifyPropertiesChanged([
+            Self.clientsProperty: CMIOExtensionPropertyState<AnyObject>(value: "\(count)" as NSString),
+        ])
+    }
+
     func startSource() {
+        defer { publishClientCount(lock.withLock { sourceClients }) }
         lock.withLock {
             sourceClients += 1
-            log.info("source started, clients=\(self.sourceClients)")
+            log.notice("source started, clients=\(self.sourceClients)")
             guard timer == nil else { return }
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now(), repeating: 1.0 / Double(CamFXShared.fps), leeway: .milliseconds(2))
@@ -156,9 +164,10 @@ final class CamFXDeviceSource: NSObject, CMIOExtensionDeviceSource {
     }
 
     func stopSource() {
+        defer { publishClientCount(lock.withLock { sourceClients }) }
         lock.withLock {
             sourceClients = max(0, sourceClients - 1)
-            log.info("source stopped, clients=\(self.sourceClients)")
+            log.notice("source stopped, clients=\(self.sourceClients)")
             if sourceClients == 0 {
                 timer?.cancel()
                 timer = nil
@@ -199,13 +208,13 @@ final class CamFXDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     func startSink(client: CMIOExtensionClient) {
         lock.withLock { sinkActive = true }
-        log.info("sink started")
+        log.notice("sink started")
         queue.async { self.consume(client) }
     }
 
     func stopSink() {
         lock.withLock { sinkActive = false }
-        log.info("sink stopped")
+        log.notice("sink stopped")
     }
 
     private func consume(_ client: CMIOExtensionClient) {

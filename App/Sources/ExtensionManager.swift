@@ -13,6 +13,10 @@ final class ExtensionManager: NSObject, ObservableObject, OSSystemExtensionReque
 
     @Published private(set) var status: Status = .unknown
 
+    /// Called after an installed extension was replaced by a newer build.
+    var onReplaced: (() -> Void)?
+    private var replacing = false
+
     private var extensionID: String { (Bundle.main.bundleIdentifier ?? "camfx") + ".extension" }
 
     func activate() {
@@ -38,6 +42,7 @@ final class ExtensionManager: NSObject, ObservableObject, OSSystemExtensionReque
         // restart the camera under apps that are using it.
         let same = existing.bundleVersion == ext.bundleVersion && existing.bundleShortVersion == ext.bundleShortVersion
         log.info("replace extension? existing=\(existing.bundleVersion) new=\(ext.bundleVersion) -> \(same ? "keep" : "replace")")
+        replacing = !same
         return same ? .cancel : .replace
     }
 
@@ -54,7 +59,11 @@ final class ExtensionManager: NSObject, ObservableObject, OSSystemExtensionReque
         case .willCompleteAfterReboot: status = .rebootRequired
         @unknown default: status = .active
         }
-        log.info("extension request finished: \(String(describing: self.status))")
+        log.notice("extension request finished: \(String(describing: self.status), privacy: .public)")
+        if replacing, result == .completed {
+            replacing = false
+            onReplaced?()
+        }
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
