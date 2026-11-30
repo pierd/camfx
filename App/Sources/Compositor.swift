@@ -1,4 +1,5 @@
 import CoreImage
+import QuartzCore
 import Vision
 
 /// Person segmentation + background replacement, all in Core Image.
@@ -44,14 +45,17 @@ final class Compositor: @unchecked Sendable {
         let person = camera.transformed(by: fill).cropped(to: rect)
         var result = person
 
-        if settings.background != .none, let maskBuffer = segment(pixelBuffer) {
-            let mask = CIImage(cvPixelBuffer: maskBuffer)
-            let toCamera = CGAffineTransform(scaleX: camera.extent.width / mask.extent.width,
-                                             y: camera.extent.height / mask.extent.height)
-            var softMask = mask.transformed(by: toCamera.concatenating(fill))
-                .clampedToExtent()
-                .applyingGaussianBlur(sigma: 1.5)
+        if settings.background != .none, let maskBuffer = segment(pixelBuffer, quality: settings.segmentationQuality) {
+            let raw = smoothed(CIImage(cvPixelBuffer: maskBuffer), amount: settings.maskSmoothing)
+            let toCamera = CGAffineTransform(scaleX: camera.extent.width / raw.extent.width,
+                                             y: camera.extent.height / raw.extent.height)
+            var softMask = Self.threshold(raw.transformed(by: toCamera.concatenating(fill)), at: settings.maskThreshold)
                 .cropped(to: rect)
+            softMask = applyZones(settings.maskZones, mirror: settings.mirror, to: softMask)
+            if settings.maskSoftness > 0.05 {
+                softMask = softMask.clampedToExtent().applyingGaussianBlur(sigma: settings.maskSoftness)
+            }
+            softMask = softMask.cropped(to: rect)
             var foreground = person
             let background = backgroundImage(for: settings, person: person, screen: screen)
 
@@ -96,7 +100,93 @@ final class Compositor: @unchecked Sendable {
         }
     }
 
-    private func segment(_ pixelBuffer: CVPixelBuffer) -> CVPixelBuffer? {
+    // MARK: Mask processing
+
+    /// Maps confidence through a steep ramp centred on `t`: below t-0.15 → background,
+    /// above t+0.15 → person. Removes low-confidence ghosts that otherwise show through.
+    private static func threshold(_ mask: CIImage, at t: Double) -> CIImage {
+        let width = 0.3
+        let low = min(max(t - width / 2, 0), 1 - width)
+        let k = CGFloat(1 / width)
+        let r = CIVector(x: k, y: 0, z: 0, w: 0)
+        return mask
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": r, "inputGVector": r, "inputBVector": r,
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputBiasVector": CIVector(x: -low * k, y: -low * k, z: -low * k, w: 0),
+            ])
+            .applyingFilter("CIColorClamp")
+    }
+
+    /// Paints zones over the (output-space) mask: black = always background, white = always person.
+    private func applyZones(_ zones: [MaskZone], mirror: Bool, to mask: CIImage) -> CIImage {
+        var mask = mask
+        for zone in zones {
+            let r = zone.rect.standardized
+            let x = mirror ? 1 - r.maxX : r.minX
+            let zoneRect = CGRect(x: x * size.width, y: (1 - r.maxY) * size.height,
+                                  width: r.width * size.width, height: r.height * size.height)
+            let color: CIColor = zone.mode == .exclude ? .black : .white
+            mask = CIImage(color: color).cropped(to: zoneRect).composited(over: mask)
+        }
+        return mask
+    }
+
+    // Temporal smoothing state — only touched from the camera queue.
+    private var history: [CVPixelBuffer] = []
+    private var historyIndex = 0
+    private var historyValid = false
+    private var lastMaskTime: CFTimeInterval = 0
+
+    /// Exponential moving average of the raw mask across frames, which damps flicker.
+    /// Kept in two ping-pong buffers at mask resolution so it stays cheap and bounded.
+    private func smoothed(_ mask: CIImage, amount: Double) -> CIImage {
+        let now = CACurrentMediaTime()
+        defer { lastMaskTime = now }
+        guard amount > 0.01 else { historyValid = false; return mask }
+
+        let w = Int(mask.extent.width), h = Int(mask.extent.height)
+        if history.first.map({ CVPixelBufferGetWidth($0) != w || CVPixelBufferGetHeight($0) != h }) ?? true {
+            history = (0..<2).compactMap { _ in Self.makeMaskBuffer(width: w, height: h) }
+            historyValid = false
+        }
+        guard history.count == 2 else { return mask }
+        // After a pause (camera stopped, background off) start fresh rather than fade in a stale mask.
+        if now - lastMaskTime > 0.5 { historyValid = false }
+
+        let previous = history[historyIndex]
+        let target = history[1 - historyIndex]
+        let blended: CIImage
+        if historyValid {
+            // Keep `alpha` ≥ 0.1 so the mask always catches up within a few frames.
+            let alpha = max(0.1, 1 - min(amount, 0.95))
+            blended = CIImage(cvPixelBuffer: previous).applyingFilter("CIDissolveTransition", parameters: [
+                kCIInputTargetImageKey: mask,
+                kCIInputTimeKey: alpha,
+            ])
+        } else {
+            blended = mask
+        }
+        context.render(blended, to: target, bounds: mask.extent, colorSpace: nil)
+        historyIndex = 1 - historyIndex
+        historyValid = true
+        return CIImage(cvPixelBuffer: target)
+    }
+
+    private static func makeMaskBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        let attrs: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
+        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_OneComponent8, attrs as CFDictionary, &buffer)
+        return buffer
+    }
+
+    private func segment(_ pixelBuffer: CVPixelBuffer, quality: SegmentationQuality) -> CVPixelBuffer? {
+        let level: VNGeneratePersonSegmentationRequest.QualityLevel = switch quality {
+        case .fast: .fast
+        case .balanced: .balanced
+        case .accurate: .accurate
+        }
+        if request.qualityLevel != level { request.qualityLevel = level }
         do {
             try handler.perform([request], on: pixelBuffer, orientation: .up)
             return request.results?.first?.pixelBuffer

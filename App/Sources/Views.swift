@@ -122,6 +122,8 @@ struct ScreenSourcePicker: View {
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var preview: PreviewModel
+    @State private var editingZones = false
+    @State private var newZoneMode: MaskZone.Mode = .exclude
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -167,6 +169,10 @@ struct SettingsView: View {
                         }
                     }
                     Toggle("Mirror output", isOn: $state.mirror)
+                }
+
+                if state.background != .none {
+                    personDetectionSection
                 }
 
                 Section("Name banner") {
@@ -226,9 +232,60 @@ struct SettingsView: View {
             }
         }
         .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .overlay {
+            if editingZones && state.background != .none {
+                ZoneEditor(zones: $state.maskZones, mirror: state.mirror, newMode: newZoneMode)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+        }
         .overlay(alignment: .bottomLeading) {
             Text(state.statusText).font(.caption).padding(6)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(8)
+        }
+    }
+
+    private var personDetectionSection: some View {
+        Section {
+            Picker("Quality", selection: $state.segmentationQuality) {
+                ForEach(SegmentationQuality.allCases) { Text($0.title).tag($0) }
+            }
+            LabeledSlider(title: "Threshold", value: $state.maskThreshold, range: 0.15...0.85,
+                          help: "Higher removes more low-confidence areas (fewer false positives), but can eat into hair and edges.")
+            LabeledSlider(title: "Smoothing", value: $state.maskSmoothing, range: 0...0.9,
+                          help: "Averages the mask over frames to reduce flicker. Too high makes edges trail when you move.")
+            LabeledSlider(title: "Edge softness", value: $state.maskSoftness, range: 0...6,
+                          help: "Feathering of the person outline.")
+            Toggle("Edit zones on preview", isOn: $editingZones)
+            if editingZones {
+                Picker("Draw", selection: $newZoneMode) {
+                    ForEach(MaskZone.Mode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            ForEach(Array(state.maskZones.enumerated()), id: \.element.id) { index, zone in
+                HStack {
+                    Circle().fill(zone.mode == .exclude ? Color.red : Color.green).frame(width: 8, height: 8)
+                    Text("Zone \(index + 1)")
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { zone.mode },
+                        set: { mode in
+                            if let i = state.maskZones.firstIndex(where: { $0.id == zone.id }) { state.maskZones[i].mode = mode }
+                        })) {
+                        ForEach(MaskZone.Mode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden().frame(width: 150)
+                    Button { state.maskZones.removeAll { $0.id == zone.id } } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless).help("Remove zone")
+                }
+            }
+        } header: {
+            Text("Person detection")
+        } footer: {
+            Text(editingZones
+                 ? "Drag on the preview to draw a zone. Zones are relative to the full camera frame and stick to the scene when mirroring."
+                 : "Zones force parts of the frame to always count as background (or always as you).")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -247,6 +304,83 @@ struct SettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Slider with its current value shown, and an explanatory tooltip.
+private struct LabeledSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let help: String
+
+    var body: some View {
+        Slider(value: $value, in: range) {
+            HStack(spacing: 4) {
+                Text(title)
+                Text(value, format: .number.precision(.fractionLength(2)))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .help(help)
+    }
+}
+
+/// Draws mask zones over the preview and lets you drag out new ones.
+/// Zones are stored un-mirrored; the preview shows the (possibly mirrored) output.
+private struct ZoneEditor: View {
+    @Binding var zones: [MaskZone]
+    let mirror: Bool
+    let newMode: MaskZone.Mode
+    @State private var draft: CGRect?
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(0.001) // hit-testable surface
+                ForEach(zones) { zone in
+                    zoneShape(displayRect(zone.rect), mode: zone.mode, size: size)
+                }
+                if let draft {
+                    zoneShape(draft, mode: newMode, size: size)
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { g in
+                        draft = normalized(from: g.startLocation, to: g.location, in: size)
+                    }
+                    .onEnded { g in
+                        let r = normalized(from: g.startLocation, to: g.location, in: size)
+                        draft = nil
+                        guard r.width > 0.02, r.height > 0.02 else { return }
+                        zones.append(MaskZone(rect: displayRect(r), mode: newMode))
+                    }
+            )
+        }
+    }
+
+    /// Mirroring is its own inverse, so this converts both ways between stored and display space.
+    private func displayRect(_ r: CGRect) -> CGRect {
+        mirror ? CGRect(x: 1 - r.maxX, y: r.minY, width: r.width, height: r.height) : r
+    }
+
+    private func normalized(from a: CGPoint, to b: CGPoint, in size: CGSize) -> CGRect {
+        func clamp(_ v: CGFloat) -> CGFloat { min(max(v, 0), 1) }
+        let x0 = clamp(min(a.x, b.x) / size.width), x1 = clamp(max(a.x, b.x) / size.width)
+        let y0 = clamp(min(a.y, b.y) / size.height), y1 = clamp(max(a.y, b.y) / size.height)
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+    }
+
+    private func zoneShape(_ r: CGRect, mode: MaskZone.Mode, size: CGSize) -> some View {
+        let color: Color = mode == .exclude ? .red : .green
+        return Rectangle()
+            .fill(color.opacity(0.25))
+            .overlay(Rectangle().strokeBorder(color, lineWidth: 2))
+            .frame(width: r.width * size.width, height: r.height * size.height)
+            .offset(x: r.minX * size.width, y: r.minY * size.height)
+            .allowsHitTesting(false)
     }
 }
 

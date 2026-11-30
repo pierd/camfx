@@ -36,6 +36,16 @@ final class AppState: ObservableObject {
     @Published var layout: PresenterLayout { didSet { defaults.set(layout.rawValue, forKey: "layout"); pushSettings() } }
     @Published var blurRadius: Double { didSet { defaults.set(blurRadius, forKey: "blurRadius"); pushSettings() } }
     @Published var mirror: Bool { didSet { defaults.set(mirror, forKey: "mirror"); pushSettings() } }
+    @Published var segmentationQuality: SegmentationQuality { didSet { defaults.set(segmentationQuality.rawValue, forKey: "segmentationQuality"); pushSettings() } }
+    @Published var maskThreshold: Double { didSet { defaults.set(maskThreshold, forKey: "maskThreshold"); pushSettings() } }
+    @Published var maskSmoothing: Double { didSet { defaults.set(maskSmoothing, forKey: "maskSmoothing"); pushSettings() } }
+    @Published var maskSoftness: Double { didSet { defaults.set(maskSoftness, forKey: "maskSoftness"); pushSettings() } }
+    @Published var maskZones: [MaskZone] {
+        didSet {
+            if let data = try? JSONEncoder().encode(maskZones) { defaults.set(data, forKey: "maskZones") }
+            pushSettings()
+        }
+    }
     @Published var showNameBanner: Bool { didSet { defaults.set(showNameBanner, forKey: "showNameBanner"); pushSettings() } }
     @Published var bannerTitle: String { didSet { defaults.set(bannerTitle, forKey: "bannerTitle"); pushSettings() } }
     @Published var bannerSubtitle: String { didSet { defaults.set(bannerSubtitle, forKey: "bannerSubtitle"); pushSettings() } }
@@ -81,6 +91,11 @@ final class AppState: ObservableObject {
         layout = PresenterLayout(rawValue: defaults.string(forKey: "layout") ?? "") ?? .full
         blurRadius = defaults.object(forKey: "blurRadius") as? Double ?? 18
         mirror = defaults.bool(forKey: "mirror")
+        segmentationQuality = SegmentationQuality(rawValue: defaults.string(forKey: "segmentationQuality") ?? "") ?? .balanced
+        maskThreshold = defaults.object(forKey: "maskThreshold") as? Double ?? 0.5
+        maskSmoothing = defaults.object(forKey: "maskSmoothing") as? Double ?? 0.5
+        maskSoftness = defaults.object(forKey: "maskSoftness") as? Double ?? 1.5
+        maskZones = defaults.data(forKey: "maskZones").flatMap { try? JSONDecoder().decode([MaskZone].self, from: $0) } ?? []
         showNameBanner = defaults.bool(forKey: "showNameBanner")
         bannerTitle = defaults.string(forKey: "bannerTitle") ?? ""
         bannerSubtitle = defaults.string(forKey: "bannerSubtitle") ?? ""
@@ -245,6 +260,11 @@ final class AppState: ObservableObject {
             layout: layout,
             blurRadius: blurRadius,
             mirror: mirror,
+            segmentationQuality: segmentationQuality,
+            maskThreshold: maskThreshold,
+            maskSmoothing: maskSmoothing,
+            maskSoftness: maskSoftness,
+            maskZones: maskZones,
             showNameBanner: showNameBanner,
             bannerTitle: bannerTitle,
             bannerSubtitle: bannerSubtitle
