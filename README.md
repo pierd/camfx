@@ -19,10 +19,32 @@ Pick that camera in Zoom, Meet, FaceTime and other video apps to get:
 - `Extension/` is a CoreMediaIO **Camera Extension** (macOS 12.3+). It provides one device with a *source* stream (what apps see) and a *sink* stream (what the app writes into). If no frames arrive, it shows a placeholder.
 - `App/` is the menu bar app. The real camera runs **only while an app is using CamFX Camera**, or while the preview window is open. The extension reports its client count through a custom CMIO property.
 - `Shared/` holds constants used by both.
+- `Config/` holds the build settings you may want to change (team ID, bundle identifier).
 
 ## Build & install
 
-Requirements: Xcode, `brew install xcodegen`, and an Apple Developer team. System extensions need a paid membership. The team ID is set in `project.yml`.
+Requirements: Xcode, `brew install xcodegen`, and an Apple Developer team. System extensions need a paid membership.
+
+### Using your own Apple Developer account
+
+The defaults in `Config/CamFX.xcconfig` are set to the author's team, so signing fails for anyone else.
+Don't edit that file. Create a git-ignored override instead:
+
+```sh
+cp Config/Local.xcconfig.example Config/Local.xcconfig
+```
+
+Then set your own values in it:
+
+```
+DEVELOPMENT_TEAM = ABCDE12345      // your Team ID: developer.apple.com → Account → Membership details
+CAMFX_BUNDLE_ID = com.example.camfx
+```
+
+The camera extension's ID (`<bundle id>.extension`) and the app group are derived from `CAMFX_BUNDLE_ID`.
+Pick a bundle ID you own: Apple won't issue signing profiles for an ID registered to another team.
+
+### Building
 
 ```sh
 make install    # registers this Mac with your team if needed, generates the Xcode project, builds, copies to /Applications, launches
@@ -43,3 +65,7 @@ Other targets: `make logs` (streams the app and extension logs), `make clean`.
 - Video apps mirror *your own* self-view, so text appears reversed there. Other people see it the right way round. Leave “Mirror output” off.
 - Hotkeys use Carbon `RegisterEventHotKey`, so no Accessibility permission is needed.
 - To uninstall: menu → **Virtual Camera → Uninstall**, quit, then delete `/Applications/CamFX.app`.
+
+## License
+
+[MIT](LICENSE)

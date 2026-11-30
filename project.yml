@@ -1,13 +1,17 @@
 name: CamFX
+# Team ID and bundle identifier live in Config/CamFX.xcconfig
+# (override them in Config/Local.xcconfig — see README).
+configFiles:
+  Debug: Config/CamFX.xcconfig
+  Release: Config/CamFX.xcconfig
+
 options:
-  bundleIdPrefix: studio.lessismore
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
 
 settings:
   base:
-    DEVELOPMENT_TEAM: 5P2K9N9R95
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
@@ -23,7 +27,7 @@ targets:
     scheme: {}
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: studio.lessismore.camfx
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAMFX_BUNDLE_ID)
         PRODUCT_NAME: CamFX
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.video
     info:
@@ -42,7 +46,7 @@ targets:
         com.apple.developer.system-extension.install: true
         com.apple.security.device.camera: true
         com.apple.security.application-groups:
-          - $(TeamIdentifierPrefix)studio.lessismore.camfx
+          - $(TeamIdentifierPrefix)$(CAMFX_BUNDLE_ID)
     dependencies:
       - target: CamFXExtension
 
@@ -52,8 +56,8 @@ targets:
     sources: [Extension, Shared]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: studio.lessismore.camfx.extension
-        PRODUCT_NAME: studio.lessismore.camfx.extension
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAMFX_BUNDLE_ID).extension
+        PRODUCT_NAME: $(CAMFX_BUNDLE_ID).extension
         SKIP_INSTALL: YES
     info:
       path: Extension/Info.plist
@@ -71,4 +75,4 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.application-groups:
-          - $(TeamIdentifierPrefix)studio.lessismore.camfx
+          - $(TeamIdentifierPrefix)$(CAMFX_BUNDLE_ID)

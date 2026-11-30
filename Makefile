@@ -6,7 +6,7 @@ PRODUCT    := $(DERIVED)/Build/Products/$(CONFIG)/$(APP).app
 # the extension changes, so macOS only replaces the (running) extension when needed.
 # Replacing a running camera extension is flaky on recent macOS — if the camera
 # disappears after an update, run `make force-install` (or reboot).
-BUILD_NUM  ?= $(shell cat Extension/Sources/*.swift Shared/*.swift project.yml | shasum | cut -c1-7 | xargs -I{} printf '%d' 0x{})
+BUILD_NUM  ?= $(shell cat Extension/Sources/*.swift Shared/*.swift project.yml Config/CamFX.xcconfig $(wildcard Config/Local.xcconfig) | shasum | cut -c1-7 | xargs -I{} printf '%d' 0x{})
 
 .PHONY: project build install force-install run uninstall logs clean
 

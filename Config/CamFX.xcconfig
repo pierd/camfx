@@ -1,0 +1,15 @@
+// CamFX build configuration.
+//
+// To build under your own Apple Developer account, don't edit this file:
+// copy Config/Local.xcconfig.example to Config/Local.xcconfig (git-ignored)
+// and set your values there. Anything in Local.xcconfig overrides these defaults.
+
+// Apple Developer Team ID (developer.apple.com → Account → Membership details).
+// System (camera) extensions require a paid Apple Developer Program membership.
+DEVELOPMENT_TEAM = 5P2K9N9R95
+
+// Base bundle identifier. The camera extension becomes $(CAMFX_BUNDLE_ID).extension
+// and the shared app group $(TeamIdentifierPrefix)$(CAMFX_BUNDLE_ID).
+CAMFX_BUNDLE_ID = studio.lessismore.camfx
+
+#include? "Local.xcconfig"

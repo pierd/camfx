@@ -6,7 +6,7 @@
 	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>$(TeamIdentifierPrefix)studio.lessismore.camfx</string>
+		<string>$(TeamIdentifierPrefix)$(CAMFX_BUNDLE_ID)</string>
 	</array>
 	<key>com.apple.security.device.camera</key>
 	<true/>
