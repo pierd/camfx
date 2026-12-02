@@ -17,6 +17,7 @@ final class Pipeline {
     private var _settings = RenderSettings()
     private var _previewHandler: ((CGImage) -> Void)?
     private var lastPreview: CFTimeInterval = 0
+    private var _latest: (buffer: CVPixelBuffer, time: CFTimeInterval)?
 
     var settings: RenderSettings {
         get { lock.withLock { _settings } }
@@ -27,6 +28,11 @@ final class Pipeline {
     var previewHandler: ((CGImage) -> Void)? {
         get { lock.withLock { _previewHandler } }
         set { lock.withLock { _previewHandler = newValue } }
+    }
+
+    /// The last frame sent to the virtual camera, and when it was made (CACurrentMediaTime).
+    var latestFrame: (buffer: CVPixelBuffer, time: CFTimeInterval)? {
+        lock.withLock { _latest }
     }
 
     init() {
@@ -63,6 +69,7 @@ final class Pipeline {
             }
             overlay.render(on: out, settings: s)
             sink.send(out)
+            lock.withLock { _latest = (out, CACurrentMediaTime()) }
 
             if let handler = previewHandler {
                 let now = CACurrentMediaTime()

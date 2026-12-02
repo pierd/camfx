@@ -250,6 +250,8 @@ struct SettingsView: View {
                     personDetectionSection
                 }
 
+                agentsSection
+
                 Section("Name banner") {
                     Toggle("Show", isOn: $state.showNameBanner)
                     TextField("Title", text: $state.bannerTitle, prompt: Text("Your Name"))
@@ -316,6 +318,31 @@ struct SettingsView: View {
         .overlay(alignment: .bottomLeading) {
             Text(state.statusText).font(.caption).padding(6)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(8)
+        }
+    }
+
+    private var agentsSection: some View {
+        Section {
+            Toggle("Let AI agents create and control looks", isOn: $state.mcpEnabled)
+            if state.mcpEnabled {
+                LabeledContent("Endpoint") {
+                    Text(state.mcpURL).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                if let error = state.mcpError {
+                    Text("Server error: \(error)").font(.caption).foregroundStyle(.red)
+                }
+                HStack {
+                    Button("Copy Claude Code Setup Command") { state.copyMCPSetupCommand() }
+                    Spacer()
+                    Button("New Token") { state.regenerateMCPToken() }
+                        .help("Agents set up with the old token stop working.")
+                }
+            }
+        } header: {
+            Text("Agents (MCP)")
+        } footer: {
+            Text("Only this Mac can connect (127.0.0.1), and only with the token in the setup command. Agents can take snapshots of your camera output; the camera switches on briefly if nothing else is using it.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

@@ -24,6 +24,9 @@ final class AppState: ObservableObject {
     private(set) lazy var looks = LookLibrary(renderer: pipeline.looks)
     private var lookHotKeys: [String: UInt32] = [:]
     private var lookHotKeyLetters: [String: Character] = [:]
+    private var mcpServer: MCPServer?
+    /// An agent asked for a snapshot: keep the camera running until then.
+    private var agentAwakeUntil = Date.distantPast
     private let hotKeys = HotKeys()
     private let quickCallout = QuickCalloutPanel()
     private var lastWindowRefresh = Date.distantPast
@@ -60,6 +63,9 @@ final class AppState: ObservableObject {
     @Published var screenSource: ScreenSource? { didSet { defaults.set(screenSource?.storageKey, forKey: "screenSource"); reconcile() } }
     @Published var lastCustomText: String { didSet { defaults.set(lastCustomText, forKey: "lastCustomText") } }
     @Published var lastCustomStyle: CalloutStyle { didSet { defaults.set(lastCustomStyle.rawValue, forKey: "lastCustomStyle") } }
+    /// Serve MCP on 127.0.0.1 so agents can create and switch looks.
+    @Published var mcpEnabled: Bool { didSet { defaults.set(mcpEnabled, forKey: "mcpEnabled"); updateMCPServer() } }
+    @Published private(set) var mcpToken: String { didSet { defaults.set(mcpToken, forKey: "mcpToken"); updateMCPServer() } }
 
     // MARK: Runtime state
 
@@ -70,6 +76,7 @@ final class AppState: ObservableObject {
     @Published private(set) var clients: Int?
     @Published private(set) var cameraRunning = false
     @Published private(set) var screenError: String?
+    @Published private(set) var mcpError: String?
     private var deviceMissingSince: Date? = Date()
     @Published private(set) var cameraAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     @Published var previewOpen = false {
@@ -108,6 +115,10 @@ final class AppState: ObservableObject {
         screenSource = defaults.string(forKey: "screenSource").flatMap(ScreenSource.init(storageKey:))
         lastCustomText = defaults.string(forKey: "lastCustomText") ?? ""
         lastCustomStyle = CalloutStyle(rawValue: defaults.string(forKey: "lastCustomStyle") ?? "") ?? .red
+        mcpEnabled = defaults.object(forKey: "mcpEnabled") as? Bool ?? true
+        let token = defaults.string(forKey: "mcpToken") ?? Self.newToken()
+        defaults.set(token, forKey: "mcpToken")
+        mcpToken = token
         if let data = defaults.data(forKey: "callouts"), let saved = try? JSONDecoder().decode([Callout].self, from: data) {
             callouts = saved
         } else {
@@ -165,6 +176,7 @@ final class AppState: ObservableObject {
         }
 
         extensionManager.activate()
+        updateMCPServer()
 
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reconcile() }
@@ -183,6 +195,46 @@ final class AppState: ObservableObject {
         lastCustomText = text
         lastCustomStyle = style
         pipeline.overlay.show(Callout(text: text, style: style))
+    }
+
+    // MARK: Agents (MCP)
+
+    static let mcpPort: UInt16 = 52741
+    var mcpURL: String { "http://127.0.0.1:\(Self.mcpPort)/mcp" }
+    var mcpSetupCommand: String {
+        "claude mcp add --transport http camfx \(mcpURL) --header \"Authorization: Bearer \(mcpToken)\""
+    }
+
+    func copyMCPSetupCommand() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(mcpSetupCommand, forType: .string)
+    }
+
+    /// Invalidates the old token (agents set up with it stop working).
+    func regenerateMCPToken() { mcpToken = Self.newToken() }
+
+    /// Keeps the camera running for a while even if no app uses it (for agent snapshots).
+    func keepCameraAwake(for seconds: TimeInterval) {
+        agentAwakeUntil = max(agentAwakeUntil, Date().addingTimeInterval(seconds))
+        reconcile()
+    }
+
+    private func updateMCPServer() {
+        mcpServer?.stop()
+        mcpServer = nil
+        mcpError = nil
+        guard mcpEnabled else { return }
+        let server = MCPServer(port: Self.mcpPort, token: mcpToken, instructions: CamFXTools.instructions,
+                               tools: CamFXTools.make(state: self))
+        server.onStateChange = { [weak self] error in
+            Task { @MainActor in self?.mcpError = error }
+        }
+        server.start()
+        mcpServer = server
+    }
+
+    private static func newToken() -> String {
+        (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 
     /// Re-reads the list of shareable windows (async; needs Screen Recording permission).
@@ -254,7 +306,8 @@ final class AppState: ObservableObject {
         if background == .screen, screenError != nil { return "⚠️ Screen Recording permission needed" }
         if cameraRunning {
             if let clients, clients > 0 { return "● Live — used by \(clients) app\(clients == 1 ? "" : "s")" }
-            return previewOpen ? "● Previewing" : "● Live"
+            if previewOpen { return "● Previewing" }
+            return agentAwakeUntil > Date() ? "● On for an agent snapshot" : "● Live"
         }
         return "Idle — waiting for an app to use “\(CamFXShared.deviceName)”"
     }
@@ -336,7 +389,8 @@ final class AppState: ObservableObject {
 
         // If the extension can't tell us whether anyone is watching, assume yes.
         let inUse = clients.map { $0 > 0 } ?? sinkConnected
-        let shouldRun = cameraAuthorized && enabled && (inUse || previewOpen)
+        let agentWantsFrames = agentAwakeUntil > Date()
+        let shouldRun = cameraAuthorized && enabled && (inUse || previewOpen || agentWantsFrames)
         if shouldRun != cameraRunning {
             log.notice("camera \(shouldRun ? "start" : "stop", privacy: .public) (clients=\(String(describing: self.clients), privacy: .public), preview=\(self.previewOpen, privacy: .public))")
             shouldRun ? pipeline.camera.start() : pipeline.camera.stop()

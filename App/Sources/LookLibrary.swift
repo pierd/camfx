@@ -149,6 +149,67 @@ final class LookLibrary: ObservableObject {
         if !removed.isEmpty { push() }
     }
 
+    // MARK: Editing (used by the MCP tools)
+
+    /// Folder names for user looks: lower-case letters, digits, - and _.
+    static func isValidID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64 && id.first != "-"
+            && id.allSatisfy { ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "-" || $0 == "_" }
+    }
+
+    /// Reads a look's manifest and shader from disk.
+    func files(of id: String) throws -> (manifest: String, source: String, builtIn: Bool) {
+        guard let entry = entries.first(where: { $0.id == id }) else { throw MCPToolError("No look named “\(id)”") }
+        let manifest = try String(contentsOf: entry.directory.appendingPathComponent("look.json"), encoding: .utf8)
+        let source = try String(contentsOf: entry.directory.appendingPathComponent("look.metal"), encoding: .utf8)
+        return (manifest, source, entry.builtIn)
+    }
+
+    /// Writes a look into the user folder and compiles it straight away.
+    /// Returns the compiler's error, or nil if it compiled. A failed version is still saved,
+    /// and the last good version (if any) keeps running.
+    func write(id: String, manifestData: Data, source: String) async throws -> String? {
+        guard Self.isValidID(id) else {
+            throw MCPToolError("Invalid id “\(id)”: use lower-case letters, digits, - and _")
+        }
+        let manifest: LookManifest
+        do {
+            manifest = try JSONDecoder().decode(LookManifest.self, from: manifestData)
+        } catch {
+            throw MCPToolError("Invalid manifest: \(error)")
+        }
+        let directory = userDirectory.appendingPathComponent(id)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try manifestData.write(to: directory.appendingPathComponent("look.json"), options: .atomic)
+        try Data(source.utf8).write(to: directory.appendingPathComponent("look.metal"), options: .atomic)
+        // Record the new files so the poller doesn't compile them a second time.
+        fingerprints[id] = Self.fingerprint(directory)
+        let entry = Entry(id: id, directory: directory, builtIn: false, manifest: manifest,
+                          error: entries.first { $0.id == id }?.error)
+        entries.removeAll { $0.id == id }
+        entries.append(entry)
+        entries.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        let renderer = renderer
+        let result: Result<CompiledLook, Error> = await withCheckedContinuation { continuation in
+            compileQueue.async {
+                continuation.resume(returning: Result { try renderer.compile(source: source, manifest: manifest) })
+            }
+        }
+        finishCompile(id, result)
+        if case .failure(let error) = result { return error.localizedDescription }
+        return nil
+    }
+
+    /// Moves a user look to the Trash. Built-in looks can't be deleted.
+    func delete(id: String) throws {
+        guard let entry = entries.first(where: { $0.id == id }) else { throw MCPToolError("No look named “\(id)”") }
+        guard !entry.builtIn else { throw MCPToolError("“\(id)” is built in and can't be deleted") }
+        setEnabled(id, false)
+        try FileManager.default.trashItem(at: entry.directory, resultingItemURL: nil)
+        reload()
+    }
+
     // MARK: Internals
 
     private func compile(_ id: String, source: String, manifest: LookManifest) {

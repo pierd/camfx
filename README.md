@@ -6,7 +6,7 @@ Pick that camera in Zoom, Meet, FaceTime and other video apps to get:
 - **Background replacement**: original, blur, image, or a **live screen share** of a whole display or a single app window. In the small presenter layouts you appear in a corner over it.
 - **Callouts**: big banners in front of you (“TOO LOW LEVEL”, “+1”, “BRB ☕️”…). You can edit them in Settings and toggle them from anywhere with **⌃⌥1…9**. **⌃⌥0** opens a callout picker: click any saved callout (or press ⌘1…9), or type a one-off callout, pick its colour and press Enter. **⌃⌥H** hides the current one.
 - **Effects**: 🎆 fireworks (**⌃⌥F**) and 🎉 confetti (**⌃⌥C**).
-- **Looks**: live shader looks you switch on and off: 🔥 **This Is Fine** (**⌃⌥T**, flames behind and in front of you), Retro CRT, Neon Outline, Thermal Camera, Comic Book. You can also write your own.
+- **Looks**: live shader looks you switch on and off: 🔥 **This Is Fine** (**⌃⌥T**, flames behind and in front of you), Retro CRT, Neon Outline, Thermal Camera, Comic Book. You can write your own, or have an agent write them (see below).
 - **Name banner**: a lower-third with your name and title.
 
 ## Looks
@@ -16,6 +16,19 @@ It can use the camera image, the composited frame and the person mask.
 Built-in looks live in [`Looks/`](Looks). Your own looks go in `~/Library/Application Support/CamFX/Looks/<id>/`, as a `look.json` and a `look.metal`.
 CamFX reloads a look as soon as you save it, and compile errors show in **Settings → Looks**.
 [`Looks/README.md`](Looks/README.md) describes the shader API.
+
+## Agents (MCP)
+
+CamFX runs an [MCP](https://modelcontextprotocol.io) server so an agent like Claude Code can write looks, switch them, tune their sliders, and take **snapshots** of the live output to check its work.
+It listens on `127.0.0.1:52741` only and needs a bearer token.
+In **Settings → Agents**, click **Copy Claude Code Setup Command** and run the copied command in a terminal. It looks like this:
+
+```sh
+claude mcp add --transport http camfx http://127.0.0.1:52741/mcp --header "Authorization: Bearer <token>"
+```
+
+Then ask, for example: *“make me an underwater look with bubbles and caustics”*.
+Snapshots show the agent your real camera output. If nothing else is using the camera, it switches on for a few seconds.
 
 ## How it works
 
