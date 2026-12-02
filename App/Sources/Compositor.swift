@@ -36,7 +36,11 @@ final class Compositor: @unchecked Sendable {
         return true
     }
 
-    func render(camera pixelBuffer: CVPixelBuffer, screen: CVPixelBuffer?, settings: RenderSettings, into output: CVPixelBuffer) {
+    /// Renders the composited frame into `output`. When given, also renders the plain
+    /// (filled, mirrored) camera image into `cameraOut` and the person mask into `maskOut`,
+    /// both full-frame, for looks to use.
+    func render(camera pixelBuffer: CVPixelBuffer, screen: CVPixelBuffer?, settings: RenderSettings, into output: CVPixelBuffer,
+                cameraOut: CVPixelBuffer? = nil, maskOut: CVPixelBuffer? = nil) {
         let camera = CIImage(cvPixelBuffer: pixelBuffer)
         var fill = Self.fillTransform(from: camera.extent, to: size)
         if settings.mirror {
@@ -45,17 +49,22 @@ final class Compositor: @unchecked Sendable {
         let person = camera.transformed(by: fill).cropped(to: rect)
         var result = person
 
-        if settings.background != .none, let maskBuffer = segment(pixelBuffer, quality: settings.segmentationQuality) {
+        var personMask: CIImage?
+        if settings.background != .none || maskOut != nil,
+           let maskBuffer = segment(pixelBuffer, quality: settings.segmentationQuality) {
             let raw = smoothed(CIImage(cvPixelBuffer: maskBuffer), amount: settings.maskSmoothing)
             let toCamera = CGAffineTransform(scaleX: camera.extent.width / raw.extent.width,
                                              y: camera.extent.height / raw.extent.height)
-            var softMask = Self.threshold(raw.transformed(by: toCamera.concatenating(fill)), at: settings.maskThreshold)
+            var mask = Self.threshold(raw.transformed(by: toCamera.concatenating(fill)), at: settings.maskThreshold)
                 .cropped(to: rect)
-            softMask = applyZones(settings.maskZones, mirror: settings.mirror, to: softMask)
+            mask = applyZones(settings.maskZones, mirror: settings.mirror, to: mask)
             if settings.maskSoftness > 0.05 {
-                softMask = softMask.clampedToExtent().applyingGaussianBlur(sigma: settings.maskSoftness)
+                mask = mask.clampedToExtent().applyingGaussianBlur(sigma: settings.maskSoftness)
             }
-            softMask = softMask.cropped(to: rect)
+            personMask = mask.cropped(to: rect)
+        }
+
+        if settings.background != .none, var softMask = personMask {
             var foreground = person
             let background = backgroundImage(for: settings, person: person, screen: screen)
 
@@ -74,6 +83,12 @@ final class Compositor: @unchecked Sendable {
         }
 
         context.render(result, to: output, bounds: rect, colorSpace: colorSpace)
+        if let cameraOut {
+            context.render(person, to: cameraOut, bounds: rect, colorSpace: colorSpace)
+        }
+        if let maskOut {
+            context.render(personMask ?? CIImage(color: .black).cropped(to: rect), to: maskOut, bounds: rect, colorSpace: nil)
+        }
     }
 
     private func backgroundImage(for settings: RenderSettings, person: CIImage, screen: CVPixelBuffer?) -> CIImage {

@@ -53,6 +53,7 @@ struct MenuContent: View {
             Button("Hide Callout") { state.hideCallout() }
                 .keyboardShortcut("h", modifiers: [.control, .option])
         }
+        LooksMenu(looks: state.looks)
         Menu("Effects") {
             Button("🎆 Fireworks") { state.trigger(.fireworks) }
                 .keyboardShortcut("f", modifiers: [.control, .option])
@@ -89,6 +90,77 @@ private extension View {
     }
 }
 
+// MARK: - Looks
+
+struct LooksMenu: View {
+    @ObservedObject var looks: LookLibrary
+
+    var body: some View {
+        Menu("Looks") {
+            ForEach(looks.entries) { entry in
+                Toggle(entry.name, isOn: Binding(get: { looks.isEnabled(entry.id) }, set: { looks.setEnabled(entry.id, $0) }))
+                    .keyboardShortcut(entry.hotkeyLetter.map { KeyEquivalent(Character($0.lowercased())) }, modifiers: [.control, .option])
+            }
+            Divider()
+            Button("Open Looks Folder") { looks.openFolder() }
+        }
+    }
+}
+
+struct LooksSection: View {
+    @ObservedObject var looks: LookLibrary
+
+    var body: some View {
+        Section {
+            if looks.entries.isEmpty {
+                Text("No looks found.").foregroundStyle(.secondary)
+            }
+            ForEach(looks.entries) { entry in
+                let on = looks.isEnabled(entry.id)
+                Toggle(isOn: Binding(get: { on }, set: { looks.setEnabled(entry.id, $0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(entry.name)
+                            if let letter = entry.hotkeyLetter {
+                                Text("⌃⌥" + String(letter)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                        }
+                        if let description = entry.manifest?.description {
+                            Text(description).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if let error = entry.error {
+                    Text(error)
+                        .font(.caption.monospaced()).foregroundStyle(.red)
+                        .textSelection(.enabled).lineLimit(8)
+                }
+                if on, let params = entry.manifest?.allParams, !params.isEmpty {
+                    ForEach(params, id: \.id) { param in
+                        LabeledSlider(title: param.title,
+                                      value: Binding(get: { looks.value(entry.id, param) },
+                                                     set: { looks.setValue(entry.id, param.id, $0) }),
+                                      range: param.lower...param.upper,
+                                      help: param.help ?? "")
+                            .padding(.leading, 12)
+                    }
+                    Button("Reset \(entry.name)") { looks.resetValues(entry.id) }
+                        .buttonStyle(.link).padding(.leading, 12)
+                }
+            }
+        } header: {
+            Text("Looks")
+        } footer: {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Looks are Metal shaders. Add or edit them in the Looks folder: changes reload live.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Open Folder") { looks.openFolder() }.controlSize(.small)
+            }
+        }
+    }
+}
+
 // MARK: - Screen share source
 
 /// Main display, other displays, or a single app window.
@@ -122,6 +194,7 @@ struct ScreenSourcePicker: View {
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var preview: PreviewModel
+    @ObservedObject var looks: LookLibrary
     @State private var editingZones = false
     @State private var newZoneMode: MaskZone.Mode = .exclude
 
@@ -171,7 +244,9 @@ struct SettingsView: View {
                     Toggle("Mirror output", isOn: $state.mirror)
                 }
 
-                if state.background != .none {
+                LooksSection(looks: looks)
+
+                if state.background != .none || looks.needsMask {
                     personDetectionSection
                 }
 
@@ -233,7 +308,7 @@ struct SettingsView: View {
         }
         .aspectRatio(16.0 / 9.0, contentMode: .fit)
         .overlay {
-            if editingZones && state.background != .none {
+            if editingZones && (state.background != .none || looks.needsMask) {
                 ZoneEditor(zones: $state.maskZones, mirror: state.mirror, newMode: newZoneMode)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }

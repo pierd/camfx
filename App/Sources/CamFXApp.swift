@@ -17,7 +17,7 @@ struct CamFXApp: App {
         .menuBarExtraStyle(.menu)
 
         Window("CamFX", id: "settings") {
-            SettingsView(state: state, preview: state.preview)
+            SettingsView(state: state, preview: state.preview, looks: state.looks)
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)

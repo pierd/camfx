@@ -1,0 +1,10 @@
+{
+  "name": "Comic Book",
+  "description": "Ink outlines, flat colours and halftone shading.",
+  "usesMask": false,
+  "params": [
+    { "id": "levels", "name": "Colour levels", "min": 2, "max": 8, "default": 4 },
+    { "id": "edges", "name": "Ink lines", "default": 0.7 },
+    { "id": "halftone", "name": "Halftone", "default": 0.5 }
+  ]
+}

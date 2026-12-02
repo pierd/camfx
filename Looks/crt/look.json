@@ -1,0 +1,11 @@
+{
+  "name": "Retro CRT",
+  "description": "Curved tube, scanlines, colour fringing and a rolling bar.",
+  "usesMask": false,
+  "params": [
+    { "id": "curvature", "name": "Curvature", "default": 0.5 },
+    { "id": "scanlines", "name": "Scanlines", "default": 0.6 },
+    { "id": "aberration", "name": "Colour fringing", "default": 0.4 },
+    { "id": "noise", "name": "Noise", "default": 0.3 }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Thermal Camera",
+  "description": "Predator-style heat vision. You glow hotter than the room.",
+  "params": [
+    { "id": "personHeat", "name": "Body heat", "default": 0.5 },
+    { "id": "contrast", "name": "Contrast", "min": 0.5, "max": 2, "default": 1.1 }
+  ]
+}

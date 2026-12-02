@@ -6,14 +6,24 @@ Pick that camera in Zoom, Meet, FaceTime and other video apps to get:
 - **Background replacement**: original, blur, image, or a **live screen share** of a whole display or a single app window. In the small presenter layouts you appear in a corner over it.
 - **Callouts**: big banners in front of you (“TOO LOW LEVEL”, “+1”, “BRB ☕️”…). You can edit them in Settings and toggle them from anywhere with **⌃⌥1…9**. **⌃⌥0** opens a callout picker: click any saved callout (or press ⌘1…9), or type a one-off callout, pick its colour and press Enter. **⌃⌥H** hides the current one.
 - **Effects**: 🎆 fireworks (**⌃⌥F**) and 🎉 confetti (**⌃⌥C**).
+- **Looks**: live shader looks you switch on and off: 🔥 **This Is Fine** (**⌃⌥T**, flames behind and in front of you), Retro CRT, Neon Outline, Thermal Camera, Comic Book. You can also write your own.
 - **Name banner**: a lower-third with your name and title.
+
+## Looks
+
+A look is a Metal fragment shader that runs over every frame.
+It can use the camera image, the composited frame and the person mask.
+Built-in looks live in [`Looks/`](Looks). Your own looks go in `~/Library/Application Support/CamFX/Looks/<id>/`, as a `look.json` and a `look.metal`.
+CamFX reloads a look as soon as you save it, and compile errors show in **Settings → Looks**.
+[`Looks/README.md`](Looks/README.md) describes the shader API.
 
 ## How it works
 
 ```
  physical camera ──► CamFX.app (menu bar) ─────────────────────────► CoreMediaIO camera extension ──► Zoom / Meet / …
                      AVCapture → Vision person segmentation           (system extension, "CamFX Camera")
- screen ──(SCK)───►  → Core Image compositing → CG overlays ── sink ─► source stream
+ screen ──(SCK)───►  → Core Image compositing → Metal looks
+                     → CG overlays ─────────────────── sink ─► source stream
 ```
 
 - `Extension/` is a CoreMediaIO **Camera Extension** (macOS 12.3+). It provides one device with a *source* stream (what apps see) and a *sink* stream (what the app writes into). If no frames arrive, it shows a placeholder.

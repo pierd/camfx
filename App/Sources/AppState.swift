@@ -21,6 +21,9 @@ final class AppState: ObservableObject {
     let pipeline = Pipeline()
     let extensionManager = ExtensionManager()
     let preview = PreviewModel()
+    private(set) lazy var looks = LookLibrary(renderer: pipeline.looks)
+    private var lookHotKeys: [String: UInt32] = [:]
+    private var lookHotKeyLetters: [String: Character] = [:]
     private let hotKeys = HotKeys()
     private let quickCallout = QuickCalloutPanel()
     private var lastWindowRefresh = Date.distantPast
@@ -138,6 +141,10 @@ final class AppState: ObservableObject {
         loadBackgroundImage()
         refreshDevices()
         registerHotKeys()
+        looks.$entries
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.syncLookHotKeys($0) }
+            .store(in: &cancellables)
 
         NotificationCenter.default.addObserver(forName: AVCaptureDevice.wasConnectedNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshDevices() }
@@ -301,6 +308,24 @@ final class AppState: ObservableObject {
         hotKeys.register(keyCode: kVK_ANSI_H) { [weak self] in MainActor.assumeIsolated { self?.hideCallout() } }
         hotKeys.register(keyCode: kVK_ANSI_F) { [weak self] in MainActor.assumeIsolated { self?.trigger(.fireworks) } }
         hotKeys.register(keyCode: kVK_ANSI_C) { [weak self] in MainActor.assumeIsolated { self?.trigger(.confetti) } }
+    }
+
+    /// ⌃⌥<letter> for each look whose manifest names a hotkey.
+    private func syncLookHotKeys(_ entries: [LookLibrary.Entry]) {
+        var wanted: [String: Character] = [:]
+        for entry in entries {
+            if let letter = entry.hotkeyLetter { wanted[entry.id] = letter }
+        }
+        guard wanted != lookHotKeyLetters else { return }
+        lookHotKeys.values.forEach(hotKeys.unregister)
+        lookHotKeys = [:]
+        lookHotKeyLetters = wanted
+        for (id, letter) in wanted {
+            guard let code = HotKeys.letterKeyCodes[letter] else { continue }
+            lookHotKeys[id] = hotKeys.register(keyCode: code) { [weak self] in
+                MainActor.assumeIsolated { self?.looks.toggle(id) }
+            }
+        }
     }
 
     /// Runs every second and whenever relevant settings change.

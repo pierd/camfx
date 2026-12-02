@@ -2,15 +2,17 @@ import CoreImage
 import CoreVideo
 import QuartzCore
 
-/// camera frame → segmentation/background → overlays → virtual camera (+ preview)
+/// camera frame → segmentation/background → looks (shaders) → overlays → virtual camera (+ preview)
 final class Pipeline {
     let camera = CameraCapture()
     let screen = ScreenCapture()
     let compositor = Compositor()
+    let looks = LookRenderer()
     let overlay = OverlayRenderer()
     let sink = VirtualCameraSink()
 
     private var pool: CVPixelBufferPool?
+    private var maskPool: CVPixelBufferPool?
     private let lock = NSLock()
     private var _settings = RenderSettings()
     private var _previewHandler: ((CGImage) -> Void)?
@@ -28,26 +30,37 @@ final class Pipeline {
     }
 
     init() {
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferWidthKey: CamFXShared.width,
-            kCVPixelBufferHeightKey: CamFXShared.height,
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
-            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
-        ]
-        CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attrs as CFDictionary, &pool)
+        func attributes(_ format: OSType) -> CFDictionary {
+            [
+                kCVPixelBufferWidthKey: CamFXShared.width,
+                kCVPixelBufferHeightKey: CamFXShared.height,
+                kCVPixelBufferPixelFormatTypeKey: format,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+                kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+                kCVPixelBufferMetalCompatibilityKey: true,
+            ] as CFDictionary
+        }
+        CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes(kCVPixelFormatType_32BGRA), &pool)
+        CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes(kCVPixelFormatType_OneComponent8), &maskPool)
         camera.onFrame = { [weak self] in self?.process($0) }
     }
 
     private func process(_ cameraFrame: CVPixelBuffer) {
         autoreleasepool {
             guard let pool else { return }
-            var out: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &out)
-            guard let out else { return }
+            guard let composited = Self.makeBuffer(pool) else { return }
 
             let s = settings
-            compositor.render(camera: cameraFrame, screen: s.background == .screen ? screen.latest : nil, settings: s, into: out)
+            let activeLooks = looks.active
+            let cameraCopy = activeLooks.isEmpty ? nil : Self.makeBuffer(pool)
+            let mask = activeLooks.contains(where: { $0.compiled.manifest.needsMask }) ? maskPool.flatMap(Self.makeBuffer) : nil
+            compositor.render(camera: cameraFrame, screen: s.background == .screen ? screen.latest : nil, settings: s,
+                              into: composited, cameraOut: cameraCopy, maskOut: mask)
+
+            var out = composited
+            if let cameraCopy {
+                out = looks.render(activeLooks, frame: composited, camera: cameraCopy, mask: mask, pool: pool, now: CACurrentMediaTime())
+            }
             overlay.render(on: out, settings: s)
             sink.send(out)
 
@@ -61,5 +74,11 @@ final class Pipeline {
                 }
             }
         }
+    }
+
+    private static func makeBuffer(_ pool: CVPixelBufferPool) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
+        return buffer
     }
 }

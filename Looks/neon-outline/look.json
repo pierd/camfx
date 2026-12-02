@@ -1,0 +1,10 @@
+{
+  "name": "Neon Outline",
+  "description": "A glowing, colour-cycling outline around you.",
+  "params": [
+    { "id": "width", "name": "Line width", "min": 1, "max": 12, "default": 4, "help": "In pixels." },
+    { "id": "glow", "name": "Glow", "default": 0.7 },
+    { "id": "hueSpeed", "name": "Colour cycling", "min": 0, "max": 2, "default": 0.5 },
+    { "id": "dim", "name": "Dim background", "default": 0.4 }
+  ]
+}
