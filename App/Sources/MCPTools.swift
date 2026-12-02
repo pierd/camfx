@@ -46,6 +46,7 @@ enum CamFXTools {
                     if let description = entry.manifest?.description { item["description"] = description }
                     if let letter = entry.hotkeyLetter { item["hotkey"] = "ctrl+option+\(letter)" }
                     if let error = entry.error { item["error"] = error }
+                    if let text = looks.text(entry.id) { item["text"] = text }
                     item["params"] = entry.manifest?.allParams.map { param in
                         ["id": param.id, "name": param.title, "min": param.lower, "max": param.upper,
                          "default": param.initial, "value": looks.value(entry.id, param)]
@@ -91,12 +92,13 @@ enum CamFXTools {
 
             MCPTool(
                 name: "set_look",
-                description: "Switches a look on or off and/or sets its parameters. Several looks can be on at once; they run in the order they were switched on.",
+                description: "Switches a look on or off and/or sets its parameters or text. Several looks can be on at once; they run in the order they were switched on.",
                 inputSchema: schema([
                     "id": ["type": "string"],
                     "enabled": ["type": "boolean"],
                     "params": ["type": "object", "description": "Parameter id → number.", "additionalProperties": ["type": "number"]],
-                    "reset_params": ["type": "boolean", "description": "Reset all parameters to their defaults first."],
+                    "text": ["type": "string", "description": "For looks with a `text` in their manifest: the text to show (\\n for new lines)."],
+                    "reset_params": ["type": "boolean", "description": "Reset all parameters (and text) to their defaults first."],
                 ], required: ["id"])
             ) { args in
                 let id = try string(args, "id")
@@ -109,6 +111,10 @@ enum CamFXTools {
                         guard let number = value as? NSNumber else { throw MCPToolError("Parameter “\(key)” must be a number") }
                         looks.setValue(id, key, number.doubleValue)
                     }
+                }
+                if let text = args["text"] as? String {
+                    guard entry.manifest?.text != nil else { throw MCPToolError("“\(id)” has no text (add \"text\" to its manifest)") }
+                    looks.setText(id, text)
                 }
                 if let enabled = args["enabled"] as? Bool { looks.setEnabled(id, enabled) }
                 return [textBlock("Look “\(id)” is \(looks.isEnabled(id) ? "on" : "off").")]

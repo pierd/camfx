@@ -7,6 +7,7 @@ final class Compositor: @unchecked Sendable {
     let context: CIContext
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     private let request: VNGeneratePersonSegmentationRequest
+    private let faceRequest = VNDetectFaceRectanglesRequest()
     private let handler = VNSequenceRequestHandler()
     private let lock = NSLock()
     private var _backgroundImage: CIImage?
@@ -38,9 +39,10 @@ final class Compositor: @unchecked Sendable {
 
     /// Renders the composited frame into `output`. When given, also renders the plain
     /// (filled, mirrored) camera image into `cameraOut` and the person mask into `maskOut`,
-    /// both full-frame, for looks to use.
+    /// both full-frame, for looks to use. With `detectFace`, returns the tracked face in output space.
+    @discardableResult
     func render(camera pixelBuffer: CVPixelBuffer, screen: CVPixelBuffer?, settings: RenderSettings, into output: CVPixelBuffer,
-                cameraOut: CVPixelBuffer? = nil, maskOut: CVPixelBuffer? = nil) {
+                cameraOut: CVPixelBuffer? = nil, maskOut: CVPixelBuffer? = nil, detectFace: Bool = false) -> FaceInfo {
         let camera = CIImage(cvPixelBuffer: pixelBuffer)
         var fill = Self.fillTransform(from: camera.extent, to: size)
         if settings.mirror {
@@ -89,6 +91,41 @@ final class Compositor: @unchecked Sendable {
         if let maskOut {
             context.render(personMask ?? CIImage(color: .black).cropped(to: rect), to: maskOut, bounds: rect, colorSpace: nil)
         }
+        return detectFace ? trackFace(pixelBuffer, extent: camera.extent, transform: fill) : FaceInfo()
+    }
+
+    // MARK: Face tracking
+
+    // Only touched from the camera queue.
+    private var faceRect: CGRect?
+    private var faceLastSeen: CFTimeInterval = 0
+    private var faceVisible: Float = 0
+
+    /// Detects the largest face and smooths its box over time, so things that follow it don't jitter.
+    private func trackFace(_ pixelBuffer: CVPixelBuffer, extent: CGRect, transform: CGAffineTransform) -> FaceInfo {
+        let now = CACurrentMediaTime()
+        try? handler.perform([faceRequest], on: pixelBuffer, orientation: .up)
+        let largest = faceRequest.results?.max { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height }
+        if let box = largest?.boundingBox {
+            // Vision: normalized, bottom-left origin, in camera space → output pixels → 0…1.
+            let pixels = CGRect(x: box.minX * extent.width, y: box.minY * extent.height,
+                                width: box.width * extent.width, height: box.height * extent.height).applying(transform)
+            let found = CGRect(x: pixels.minX / size.width, y: pixels.minY / size.height,
+                               width: pixels.width / size.width, height: pixels.height / size.height)
+            if let current = faceRect, now - faceLastSeen < 1 {
+                let k: CGFloat = 0.25
+                faceRect = CGRect(x: current.minX + (found.minX - current.minX) * k,
+                                  y: current.minY + (found.minY - current.minY) * k,
+                                  width: current.width + (found.width - current.width) * k,
+                                  height: current.height + (found.height - current.height) * k)
+            } else {
+                faceRect = found
+            }
+            faceLastSeen = now
+        }
+        let target: Float = faceRect != nil && now - faceLastSeen < 0.75 ? 1 : 0
+        faceVisible += (target - faceVisible) * 0.15
+        return FaceInfo(rect: faceRect ?? .zero, visible: faceVisible)
     }
 
     private func backgroundImage(for settings: RenderSettings, person: CIImage, screen: CVPixelBuffer?) -> CIImage {

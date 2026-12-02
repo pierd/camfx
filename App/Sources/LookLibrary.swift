@@ -36,6 +36,10 @@ final class LookLibrary: ObservableObject {
     @Published private(set) var values: [String: [String: Double]] {
         didSet { defaults.set(values, forKey: "looks.values") }
     }
+    /// Per-look text that replaces the manifest's `text`.
+    @Published private(set) var texts: [String: String] {
+        didSet { defaults.set(texts, forKey: "looks.texts") }
+    }
 
     /// ~/Library/Application Support/CamFX/Looks — looks here override built-ins with the same folder name.
     let userDirectory: URL
@@ -46,12 +50,14 @@ final class LookLibrary: ObservableObject {
     private var compiled: [String: CompiledLook] = [:]
     private var fingerprints: [String: String] = [:]
     private var startTimes: [String: CFTimeInterval] = [:]
+    private var renderedTexts: [String: (key: String, text: LookText?)] = [:]
     private var timer: Timer?
 
     init(renderer: LookRenderer) {
         self.renderer = renderer
         enabled = defaults.stringArray(forKey: "looks.enabled") ?? []
         values = defaults.dictionary(forKey: "looks.values") as? [String: [String: Double]] ?? [:]
+        texts = defaults.dictionary(forKey: "looks.texts") as? [String: String] ?? [:]
         userDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CamFX/Looks")
         let now = CACurrentMediaTime()
@@ -98,6 +104,18 @@ final class LookLibrary: ObservableObject {
 
     func resetValues(_ id: String) {
         values[id] = nil
+        texts[id] = nil
+        push()
+    }
+
+    /// The text a look shows: the user's, or the manifest's default. Nil if the look has no text.
+    func text(_ id: String) -> String? {
+        guard let manifestText = entries.first(where: { $0.id == id })?.manifest?.text else { return nil }
+        return texts[id] ?? manifestText
+    }
+
+    func setText(_ id: String, _ text: String) {
+        texts[id] = text
         push()
     }
 
@@ -249,10 +267,20 @@ final class LookLibrary: ObservableObject {
         renderer.active = enabled.compactMap { id in
             guard let look = compiled[id] else { return nil }
             let params = look.manifest.allParams.map { Float(values[id]?[$0.id] ?? $0.initial) }
-            return ActiveLook(id: id, compiled: look, params: params, start: startTimes[id] ?? now)
+            return ActiveLook(id: id, compiled: look, params: params, start: startTimes[id] ?? now, text: renderedText(id, look.manifest))
         }
     }
 
+    /// Re-renders a look's text texture only when its text or font changes.
+    private func renderedText(_ id: String, _ manifest: LookManifest) -> LookText? {
+        guard let defaultText = manifest.text else { return nil }
+        let string = texts[id] ?? defaultText
+        let key = "\(manifest.textFont ?? "")|\(string)"
+        if let cached = renderedTexts[id], cached.key == key { return cached.text }
+        let text = renderer.makeText(string, fontName: manifest.textFont)
+        renderedTexts[id] = (key, text)
+        return text
+    }
 
     private static func fingerprint(_ directory: URL) -> String {
         ["look.json", "look.metal"].map { name in

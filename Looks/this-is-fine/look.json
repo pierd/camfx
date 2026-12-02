@@ -1,6 +1,6 @@
 {
   "name": "This Is Fine",
-  "description": "Stay calm in a cartoon room that's on fire: door, picture, smoke and flames, in front of you too.",
+  "description": "Stay calm in a cartoon room that's on fire, with a speech bubble that follows your head.",
   "hotkey": "T",
   "usesMask": true,
   "params": [
@@ -48,6 +48,16 @@
       "min": 0,
       "max": 1,
       "default": 0.8
+    },
+    {
+      "id": "bubble",
+      "name": "Speech bubble size",
+      "min": 0,
+      "max": 1,
+      "default": 0.4,
+      "help": "0 hides the bubble. Edit its text below."
     }
-  ]
+  ],
+  "usesFace": true,
+  "text": "This is fine."
 }

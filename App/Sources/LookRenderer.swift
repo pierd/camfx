@@ -1,3 +1,5 @@
+import CoreGraphics
+import CoreText
 import CoreVideo
 import Foundation
 import Metal
@@ -26,9 +28,30 @@ struct LookManifest: Codable, Equatable {
     var usesMask: Bool?
     /// Optional letter: ⌃⌥<letter> toggles the look.
     var hotkey: String?
+    /// Whether the look reads `fx.face` (costs a face detection pass). Defaults to false.
+    var usesFace: Bool?
+    /// Default text rendered into `fx.text()`. The user can change it in Settings.
+    var text: String?
+    /// PostScript font name for `text`. Defaults to Chalkboard SE Bold.
+    var textFont: String?
 
     var allParams: [Param] { params ?? [] }
     var needsMask: Bool { usesMask ?? true }
+    var needsFace: Bool { usesFace ?? false }
+}
+
+/// The (smoothed) face position for this frame, in look coordinates: 0…1, origin bottom-left.
+struct FaceInfo {
+    var rect: CGRect = .zero
+    /// 0 = no face (for a while), 1 = tracking; fades in between.
+    var visible: Float = 0
+}
+
+/// Text rendered for a look's `fx.text()`.
+struct LookText {
+    let texture: MTLTexture
+    /// Width / height of the text box.
+    let aspect: Float
 }
 
 /// A look whose shader compiled into a render pipeline.
@@ -49,6 +72,7 @@ struct ActiveLook {
     let params: [Float]
     /// `fx.time` counts from here.
     let start: CFTimeInterval
+    var text: LookText?
 }
 
 enum LookError: LocalizedError {
@@ -154,7 +178,7 @@ final class LookRenderer: @unchecked Sendable {
     /// Runs `looks` in order, each reading the previous one's output.
     /// Returns the final buffer (which is `frame` itself if nothing could run).
     func render(_ looks: [ActiveLook], frame: CVPixelBuffer, camera: CVPixelBuffer, mask: CVPixelBuffer?,
-                pool: CVPixelBufferPool, now: CFTimeInterval) -> CVPixelBuffer {
+                face: FaceInfo = FaceInfo(), pool: CVPixelBufferPool, now: CFTimeInterval) -> CVPixelBuffer {
         guard let queue, let cache, !looks.isEmpty else { return frame }
         var keep: [CVMetalTexture] = []
         defer { CVMetalTextureCacheFlush(cache, 0) }
@@ -185,7 +209,12 @@ final class LookRenderer: @unchecked Sendable {
             encoder.setFragmentTexture(source, index: 0)
             encoder.setFragmentTexture(cameraTexture, index: 1)
             encoder.setFragmentTexture(maskTexture, index: 2)
-            var uniforms: [Float] = [width, height, Float(now - look.start), 0]
+            encoder.setFragmentTexture(look.text?.texture ?? emptyMask, index: 3)
+            // Matches CamFXUniforms in the shader entry point.
+            let f = face.rect
+            var uniforms: [Float] = [width, height, Float(now - look.start), face.visible,
+                                     Float(f.minX), Float(f.minY), Float(f.width), Float(f.height),
+                                     look.text?.aspect ?? 1, 0, 0, 0]
             encoder.setFragmentBytes(&uniforms, length: uniforms.count * 4, index: 0)
             var params = look.params.isEmpty ? [Float(0)] : look.params
             encoder.setFragmentBytes(&params, length: params.count * 4, index: 1)
@@ -225,6 +254,42 @@ final class LookRenderer: @unchecked Sendable {
         return texture
     }
 
+    // MARK: Text
+
+    /// Renders text (one or more lines, centred) into a single-channel coverage texture.
+    func makeText(_ string: String, fontName: String?) -> LookText? {
+        guard let device, !string.isEmpty else { return nil }
+        let font = CTFontCreateWithName((fontName ?? "ChalkboardSE-Bold") as CFString, 96, nil)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]
+        let lines = string.components(separatedBy: "\n").map {
+            CTLineCreateWithAttributedString(NSAttributedString(string: $0, attributes: attributes))
+        }
+        let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
+        let lineHeight = ceil(ascent + descent + CTFontGetLeading(font))
+        let widths = lines.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) }
+        let pad: CGFloat = 6
+        let width = Int(ceil((widths.max() ?? 0) + pad * 2))
+        let height = Int(ceil(lineHeight * CGFloat(lines.count) + pad * 2))
+        guard width > 0, height > 0,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return nil }
+        ctx.setFillColor(gray: 1, alpha: 1)
+        for (index, line) in lines.enumerated() {
+            let x = pad + ((widths.max() ?? 0) - widths[index]) / 2
+            let y = CGFloat(height) - pad - lineHeight * CGFloat(index + 1) + descent
+            ctx.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(line, ctx)
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width, height: height, mipmapped: false)
+        guard let texture = device.makeTexture(descriptor: desc), let data = ctx.data else { return nil }
+        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: data, bytesPerRow: ctx.bytesPerRow)
+        return LookText(texture: texture, aspect: Float(width) / Float(height))
+    }
+
     // MARK: Shader source
 
     /// Everything a look can use. Documented in Looks/README.md — keep the two in sync.
@@ -238,9 +303,13 @@ final class LookRenderer: @unchecked Sendable {
         float2 resolution;  // output size in pixels
         float time;         // seconds since the look was turned on
         float aspect;       // width / height
+        float faceVisible;  // 0…1, fades in/out as a face is found/lost (needs "usesFace")
+        float4 face;        // face box: x, y (bottom-left corner), width, height in uv units
+        float textAspect;   // width / height of the text box
         texture2d<float> frameTex;
         texture2d<float> cameraTex;
         texture2d<float> maskTex;
+        texture2d<float> textTex;
         sampler smp;
 
         float4 frame(float2 p) const { return frameTex.sample(smp, float2(p.x, 1.0 - p.y)); }
@@ -249,6 +318,11 @@ final class LookRenderer: @unchecked Sendable {
         float4 frame() const { return frame(uv); }
         float4 camera() const { return camera(uv); }
         float mask() const { return mask(uv); }
+        // Text coverage (0…1); p is 0…1 across the text box, y up. 0 outside the box.
+        float text(float2 p) const {
+            if (any(p < 0.0) || any(p > 1.0)) return 0.0;
+            return textTex.sample(smp, float2(p.x, 1.0 - p.y)).r;
+        }
         float2 pixel() const { return uv * resolution; }
         float2 texel() const { return 1.0 / resolution; }
     };
@@ -299,7 +373,10 @@ final class LookRenderer: @unchecked Sendable {
     struct CamFXUniforms {
         float2 resolution;
         float time;
-        float pad;
+        float faceVisible;
+        float4 face;
+        float textAspect;
+        float pad0, pad1, pad2;
     };
 
     vertex CamFXVertexOut camfx_vertex(uint vid [[vertex_id]]) {
@@ -314,10 +391,12 @@ final class LookRenderer: @unchecked Sendable {
                                    texture2d<float> frameTex [[texture(0)]],
                                    texture2d<float> cameraTex [[texture(1)]],
                                    texture2d<float> maskTex [[texture(2)]],
+                                   texture2d<float> textTex [[texture(3)]],
                                    constant CamFXUniforms& u [[buffer(0)]],
                                    constant Params& params [[buffer(1)]]) {
         constexpr sampler smp(filter::linear, address::clamp_to_edge);
-        CamFX fx = { in.uv, u.resolution, u.time, u.resolution.x / u.resolution.y, frameTex, cameraTex, maskTex, smp };
+        CamFX fx = { in.uv, u.resolution, u.time, u.resolution.x / u.resolution.y, u.faceVisible, u.face, u.textAspect,
+                     frameTex, cameraTex, maskTex, textTex, smp };
         float4 c = look(fx, params);
         return float4(saturate(c.rgb), 1.0);
     }

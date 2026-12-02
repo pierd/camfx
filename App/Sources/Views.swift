@@ -135,6 +135,11 @@ struct LooksSection: View {
                         .font(.caption.monospaced()).foregroundStyle(.red)
                         .textSelection(.enabled).lineLimit(8)
                 }
+                if on, let text = looks.text(entry.id) {
+                    TextField("Text", text: Binding(get: { text }, set: { looks.setText(entry.id, $0) }), axis: .vertical)
+                        .lineLimit(1...3)
+                        .padding(.leading, 12)
+                }
                 if on, let params = entry.manifest?.allParams, !params.isEmpty {
                     ForEach(params, id: \.id) { param in
                         LabeledSlider(title: param.title,

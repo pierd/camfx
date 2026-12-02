@@ -24,6 +24,8 @@ A folder with the same name as a built-in look replaces it. To change a built-in
   "description": "One line shown under the name.",
   "hotkey": "T",
   "usesMask": true,
+  "usesFace": true,
+  "text": "This is fine.",
   "params": [
     { "id": "height", "name": "Flame height", "min": 0.1, "max": 1.2, "default": 0.7, "help": "Tooltip." }
   ]
@@ -33,6 +35,9 @@ A folder with the same name as a built-in look replaces it. To change a built-in
 - `name`: required.
 - `hotkey`: optional. One letter; ⌃⌥ + that letter toggles the look. C, F and H are already used.
 - `usesMask`: whether the look needs the person mask. Defaults to `true`. Set it to `false` if you don't call `fx.mask()`: this skips person segmentation when no background is set.
+- `usesFace`: whether the look uses `fx.face`. Defaults to `false`. Face detection costs a little each frame, so only turn it on if you need it.
+- `text`: text the look can draw (`fx.text`). Use `\n` for line breaks. The user can change it in Settings, and agents with `set_look`.
+- `textFont`: PostScript name of the font for `text`, such as `"MarkerFelt-Wide"`. Defaults to `"ChalkboardSE-Bold"`.
 - `params`: sliders shown in Settings. Each one becomes a `float` field of `Params`. `id` must be a valid identifier. `min` defaults to 0, `max` to 1, `default` to `min`.
 
 ## look.metal
@@ -59,6 +64,10 @@ Return the output colour (RGB, 0…1, sRGB-encoded like the inputs). Alpha is ig
 | `fx.frame(uv)` / `fx.frame()` | the frame so far: the camera with the chosen background (blur, image, screen…) and the output of earlier looks |
 | `fx.camera(uv)` / `fx.camera()` | the plain camera image, full frame, with no background replacement |
 | `fx.mask(uv)` / `fx.mask()` | person mask, 0 (background) … 1 (person), full frame, aligned with `fx.camera`. It is 0 everywhere if `usesMask` is false. |
+| `fx.face` | `float4(x, y, width, height)`: the largest face's box in uv units (x, y = bottom-left corner), smoothed so it doesn't jitter. It covers roughly eyebrows to chin, without hair. Needs `usesFace`. |
+| `fx.faceVisible` | 0…1. It fades to 1 while a face is tracked and to 0 about a second after it's lost. Multiply anything attached to the face by it. |
+| `fx.text(p)` | coverage (0…1) of the look's `text`. `p` runs 0…1 across the text box (y up), and the result is 0 outside it. |
+| `fx.textAspect` | width / height of the text box. Scale your box with it so the text isn't stretched. |
 | `fx.pixel()` | `uv * resolution` |
 | `fx.texel()` | size of one pixel in uv units |
 
