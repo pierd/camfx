@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import JavaScriptCore
 import QuartzCore
 
 // MARK: - Callouts (big banners shown in front of you, e.g. "TOO LOW LEVEL")
@@ -38,28 +39,44 @@ struct Callout: Codable, Identifiable, Hashable {
     ]
 }
 
-enum EffectKind {
-    case fireworks, confetti
-}
-
 // MARK: - Renderer
 
-/// Draws banners and animated effects directly onto the output pixel buffer with Core Graphics.
-final class OverlayRenderer {
+/// Draws banners, callouts and moments directly onto the output pixel buffer with Core Graphics.
+final class OverlayRenderer: @unchecked Sendable {
+    private struct MomentRun {
+        let id: String
+        let script: MomentScript
+        let m: JSValue
+        let start: CFTimeInterval
+        var slowFrames = 0
+    }
+
     private let lock = NSLock()
-    private var effects: [(start: CFTimeInterval, effect: Effect)] = []
+    private var moments: [MomentRun] = []
+    /// Called on the render thread when a moment fails or is too slow: (moment id, message).
+    var onMomentFailure: ((String, String) -> Void)?
     private var callout: (start: CFTimeInterval, callout: Callout)?
     private let size = CGSize(width: CamFXShared.width, height: CamFXShared.height)
 
     /// How long a callout stays on screen.
     var calloutDuration: Double = 5
 
-    func trigger(_ kind: EffectKind) {
-        let effect: Effect = switch kind {
-        case .fireworks: Fireworks(size: size)
-        case .confetti: Confetti(size: size)
+    /// Starts a moment. Several can run at once (even the same one).
+    func trigger(_ id: String, script: MomentScript, params: [String: Double], text: String?) {
+        let m = script.makeInstance(params: params, text: text)
+        lock.withLock {
+            if moments.count >= 12 { moments.removeFirst() }
+            moments.append(MomentRun(id: id, script: script, m: m, start: CACurrentMediaTime()))
         }
-        lock.withLock { effects.append((CACurrentMediaTime(), effect)) }
+    }
+
+    /// Stops all running instances of a moment (or all moments).
+    func stopMoments(_ id: String? = nil) {
+        lock.withLock { moments.removeAll { id == nil || $0.id == id } }
+    }
+
+    var needsFace: Bool {
+        lock.withLock { moments.contains { $0.script.manifest.needsFace } }
     }
 
     /// Shows a callout. Triggering the one already on screen hides it.
@@ -82,13 +99,13 @@ final class OverlayRenderer {
         lock.withLock { callout = nil }
     }
 
-    func render(on pixelBuffer: CVPixelBuffer, settings: RenderSettings) {
+    func render(on pixelBuffer: CVPixelBuffer, settings: RenderSettings, face: FaceInfo = FaceInfo()) {
         let now = CACurrentMediaTime()
         let duration = calloutDuration
-        let (active, currentCallout) = lock.withLock { () -> ([(start: CFTimeInterval, effect: Effect)], (start: CFTimeInterval, callout: Callout)?) in
-            effects.removeAll { now - $0.start > $0.effect.duration }
+        let (active, currentCallout) = lock.withLock { () -> ([MomentRun], (start: CFTimeInterval, callout: Callout)?) in
+            moments.removeAll { now - $0.start > $0.script.manifest.length }
             if let c = callout, now - c.start > duration { callout = nil }
-            return (effects, callout)
+            return (moments, callout)
         }
         let showBanner = settings.showNameBanner && !(settings.bannerTitle.isEmpty && settings.bannerSubtitle.isEmpty)
         guard showBanner || !active.isEmpty || currentCallout != nil else { return }
@@ -111,16 +128,45 @@ final class OverlayRenderer {
             drawNameBanner(ctx, title: settings.bannerTitle, subtitle: settings.bannerSubtitle)
             ctx.restoreGState()
         }
-        for item in active {
-            ctx.saveGState()
-            item.effect.draw(in: ctx, size: size, t: now - item.start)
-            ctx.restoreGState()
+        var finished: [(id: String, start: CFTimeInterval, slow: Bool)] = []
+        for run in active {
+            let began = CACurrentMediaTime()
+            do {
+                if try !run.script.draw(run.m, t: now - run.start, face: face, in: ctx) {
+                    finished.append((run.id, run.start, false))
+                }
+            } catch {
+                finished.append((run.id, run.start, false))
+                onMomentFailure?(run.id, error.localizedDescription)
+            }
+            if CACurrentMediaTime() - began > 0.030 { finished.append((run.id, run.start, true)) }
         }
+        if !finished.isEmpty { settle(finished) }
         if let currentCallout {
             ctx.saveGState()
             drawCallout(ctx, currentCallout.callout, t: now - currentCallout.start, duration: duration)
             ctx.restoreGState()
         }
+    }
+
+    /// Removes finished moments; one that is too slow for 10 frames is stopped.
+    private func settle(_ results: [(id: String, start: CFTimeInterval, slow: Bool)]) {
+        var tooSlow: [String] = []
+        lock.withLock {
+            for result in results {
+                guard let index = moments.firstIndex(where: { $0.id == result.id && $0.start == result.start }) else { continue }
+                if !result.slow {
+                    moments.remove(at: index)
+                } else {
+                    moments[index].slowFrames += 1
+                    if moments[index].slowFrames >= 10 {
+                        moments.remove(at: index)
+                        tooSlow.append(result.id)
+                    }
+                }
+            }
+        }
+        for id in tooSlow { onMomentFailure?(id, "Stopped: frame() took over 30 ms per frame") }
     }
 
     // MARK: Name banner (lower third)
@@ -226,120 +272,4 @@ private func metrics(_ line: CTLine?) -> LineMetrics {
     var m = LineMetrics()
     m.width = CGFloat(CTLineGetTypographicBounds(line, &m.ascent, &m.descent, nil))
     return m
-}
-
-// MARK: - Effects
-
-protocol Effect {
-    var duration: Double { get }
-    func draw(in ctx: CGContext, size: CGSize, t: Double)
-}
-
-private func randomColor(saturation: CGFloat = 0.85) -> CGColor {
-    let c = NSColor(hue: .random(in: 0...1), saturation: saturation, brightness: 1, alpha: 1).usingColorSpace(.sRGB)!
-    return CGColor(srgbRed: c.redComponent, green: c.greenComponent, blue: c.blueComponent, alpha: 1)
-}
-
-struct Fireworks: Effect {
-    struct Burst {
-        let origin: CGPoint
-        let launchX: CGFloat
-        let start: Double
-        let color: CGColor
-        let velocities: [CGVector]
-    }
-
-    let duration = 4.5
-    let bursts: [Burst]
-    private let launchTime = 0.55, burstTime = 1.8, gravity: CGFloat = 160, drag: CGFloat = 1.6
-
-    init(size: CGSize) {
-        bursts = (0..<7).map { i in
-            let origin = CGPoint(x: .random(in: size.width * 0.12...size.width * 0.88),
-                                 y: .random(in: size.height * 0.5...size.height * 0.88))
-            let velocities = (0..<90).map { _ -> CGVector in
-                let angle = CGFloat.random(in: 0..<(2 * .pi))
-                let speed = CGFloat.random(in: 120...340)
-                return CGVector(dx: cos(angle) * speed, dy: sin(angle) * speed)
-            }
-            return Burst(origin: origin,
-                         launchX: origin.x + .random(in: -60...60),
-                         start: Double(i) * 0.38 + .random(in: 0...0.15),
-                         color: randomColor(),
-                         velocities: velocities)
-        }
-    }
-
-    func draw(in ctx: CGContext, size: CGSize, t: Double) {
-        ctx.setBlendMode(.plusLighter)
-        for b in bursts {
-            let tb = t - b.start
-            guard tb >= 0 else { continue }
-            if tb < launchTime {
-                // Rocket rising
-                let p = CGFloat(1 - pow(1 - tb / launchTime, 2))
-                let x = b.launchX + (b.origin.x - b.launchX) * p
-                let y = b.origin.y * p
-                ctx.setFillColor(CGColor(red: 1, green: 0.9, blue: 0.7, alpha: 0.9))
-                ctx.fillEllipse(in: CGRect(x: x - 3, y: y - 3, width: 6, height: 6))
-                ctx.setFillColor(CGColor(red: 1, green: 0.7, blue: 0.3, alpha: 0.35))
-                ctx.fillEllipse(in: CGRect(x: x - 2, y: y - 22, width: 4, height: 18))
-                continue
-            }
-            let tau = CGFloat(tb - launchTime)
-            guard tau < CGFloat(burstTime) else { continue }
-            let fade = 1 - tau / CGFloat(burstTime)
-            for (i, v) in b.velocities.enumerated() {
-                let flicker = 0.75 + 0.25 * sin(Double(i) * 1.7 + Double(tau) * 30)
-                ctx.setFillColor(b.color.copy(alpha: fade * CGFloat(flicker))!)
-                for (dt, r) in [(0.0, 3.2), (0.05, 2.2), (0.10, 1.4)] as [(CGFloat, CGFloat)] {
-                    let tt = max(0, tau - dt)
-                    let k = (1 - exp(-drag * tt)) / drag
-                    let x = b.origin.x + v.dx * k
-                    let y = b.origin.y + v.dy * k - 0.5 * gravity * tt * tt
-                    ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-                }
-            }
-        }
-    }
-}
-
-struct Confetti: Effect {
-    struct Piece {
-        let x: CGFloat, speed: CGFloat, delay: Double
-        let swayAmp: CGFloat, swayFreq: Double, phase: Double
-        let rotSpeed: Double, w: CGFloat, h: CGFloat
-        let color: CGColor
-    }
-
-    let duration = 5.5
-    let pieces: [Piece]
-
-    init(size: CGSize) {
-        pieces = (0..<180).map { _ in
-            Piece(x: .random(in: 0...size.width), speed: .random(in: 160...320), delay: .random(in: 0...1.5),
-                  swayAmp: .random(in: 10...40), swayFreq: .random(in: 1.5...4), phase: .random(in: 0...6.28),
-                  rotSpeed: .random(in: -8...8), w: .random(in: 8...13), h: .random(in: 12...20),
-                  color: randomColor(saturation: 0.75))
-        }
-    }
-
-    func draw(in ctx: CGContext, size: CGSize, t: Double) {
-        let fade = t > duration - 0.7 ? CGFloat((duration - t) / 0.7) : 1
-        for p in pieces {
-            let tp = t - p.delay
-            guard tp > 0 else { continue }
-            let y = size.height + 20 - p.speed * CGFloat(tp)
-            guard y > -30 else { continue }
-            let x = p.x + p.swayAmp * CGFloat(sin(p.swayFreq * tp + p.phase))
-            ctx.saveGState()
-            ctx.translateBy(x: x, y: y)
-            ctx.rotate(by: CGFloat(p.rotSpeed * tp))
-            // Fake 3D flip by squashing width.
-            ctx.scaleBy(x: CGFloat(abs(cos(tp * 3 + p.phase))) * 0.8 + 0.2, y: 1)
-            ctx.setFillColor(p.color.copy(alpha: fade)!)
-            ctx.fill(CGRect(x: -p.w / 2, y: -p.h / 2, width: p.w, height: p.h))
-            ctx.restoreGState()
-        }
-    }
 }

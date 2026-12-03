@@ -5,7 +5,7 @@ Pick that camera in Zoom, Meet, FaceTime and other video apps to get:
 
 - **Background replacement**: original, blur, image, or a **live screen share** of a whole display or a single app window. In the small presenter layouts you appear in a corner over it.
 - **Callouts**: big banners in front of you (“TOO LOW LEVEL”, “+1”, “BRB ☕️”…). You can edit them in Settings and toggle them from anywhere with **⌃⌥1…9**. **⌃⌥0** opens a callout picker: click any saved callout (or press ⌘1…9), or type a one-off callout, pick its colour and press Enter. **⌃⌥H** hides the current one.
-- **Effects**: 🎆 fireworks (**⌃⌥F**) and 🎉 confetti (**⌃⌥C**).
+- **Moments**: short animations over the video: 🎆 fireworks (**⌃⌥F**), 🎉 confetti (**⌃⌥C**) and emoji rain (**⌃⌥E**). You can write your own in JavaScript, or have an agent write them.
 - **Looks**: live shader looks you switch on and off: 🔥 **This Is Fine** (**⌃⌥T**, flames behind and in front of you), Retro CRT, Neon Outline, Thermal Camera, Comic Book. You can write your own, or have an agent write them (see below).
 - **Name banner**: a lower-third with your name and title.
 
@@ -17,9 +17,18 @@ Built-in looks live in [`Looks/`](Looks). Your own looks go in `~/Library/Applic
 CamFX reloads a look as soon as you save it, and compile errors show in **Settings → Looks**.
 [`Looks/README.md`](Looks/README.md) describes the shader API.
 
+## Moments
+
+A moment is a short JavaScript animation that draws with an API modelled on the HTML Canvas 2D context.
+It runs in JavaScriptCore, and its drawing commands are replayed onto the frame with Core Graphics.
+Built-in moments live in [`Moments/`](Moments). Your own moments go in `~/Library/Application Support/CamFX/Moments/<id>/`, as a `moment.json` and a `moment.js`.
+CamFX reloads a moment as soon as you save it.
+[`Moments/README.md`](Moments/README.md) describes the API.
+
 ## Agents (MCP)
 
-CamFX runs an [MCP](https://modelcontextprotocol.io) server so an agent like Claude Code can write looks, switch them, tune their sliders, and take **snapshots** of the live output to check its work.
+CamFX runs an [MCP](https://modelcontextprotocol.io) server so an agent like Claude Code can write looks and moments, switch and trigger them, and tune their sliders.
+It can check its work with offscreen **previews** of moments (nothing shows on your camera), and with **snapshots** of the live output.
 It listens on `127.0.0.1:52741` only and needs a bearer token.
 In **Settings → Agents**, click **Copy Claude Code Setup Command** and run the copied command in a terminal. It looks like this:
 
@@ -27,7 +36,7 @@ In **Settings → Agents**, click **Copy Claude Code Setup Command** and run the
 claude mcp add --transport http camfx http://127.0.0.1:52741/mcp --header "Authorization: Bearer <token>"
 ```
 
-Then ask, for example: *“make me an underwater look with bubbles and caustics”*.
+Then ask, for example: *“make me an underwater look with bubbles and caustics”* or *“make a mic-drop moment”*.
 Snapshots show the agent your real camera output. If nothing else is using the camera, it switches on for a few seconds.
 
 ## How it works

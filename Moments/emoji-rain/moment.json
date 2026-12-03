@@ -1,0 +1,11 @@
+{
+  "name": "Emoji Rain",
+  "description": "Emoji tumble down the screen. Set which ones in the text (separate them with spaces).",
+  "hotkey": "E",
+  "duration": 5,
+  "text": "🎉 👍 ❤️ 😂",
+  "params": [
+    { "id": "count", "name": "Amount", "min": 5, "max": 120, "default": 40 },
+    { "id": "size", "name": "Size", "min": 24, "max": 160, "default": 64 }
+  ]
+}

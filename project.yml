@@ -29,6 +29,9 @@ targets:
       # Built-in looks, copied as-is (a folder reference, so Xcode doesn't compile the .metal files).
       - path: Looks
         type: folder
+      # Built-in moments (JavaScript), copied as-is.
+      - path: Moments
+        type: folder
     scheme: {}
     settings:
       base:

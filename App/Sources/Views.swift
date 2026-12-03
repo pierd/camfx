@@ -54,12 +54,7 @@ struct MenuContent: View {
                 .keyboardShortcut("h", modifiers: [.control, .option])
         }
         LooksMenu(looks: state.looks)
-        Menu("Effects") {
-            Button("🎆 Fireworks") { state.trigger(.fireworks) }
-                .keyboardShortcut("f", modifiers: [.control, .option])
-            Button("🎉 Confetti") { state.trigger(.confetti) }
-                .keyboardShortcut("c", modifiers: [.control, .option])
-        }
+        MomentsMenu(state: state, moments: state.moments)
         Toggle("Show Name Banner", isOn: $state.showNameBanner)
 
         Divider()
@@ -103,6 +98,81 @@ struct LooksMenu: View {
             }
             Divider()
             Button("Open Looks Folder") { looks.openFolder() }
+        }
+    }
+}
+
+struct MomentsMenu: View {
+    let state: AppState
+    @ObservedObject var moments: MomentLibrary
+
+    var body: some View {
+        Menu("Moments") {
+            ForEach(moments.entries) { entry in
+                Button(entry.name) { state.trigger(entry.id) }
+                    .keyboardShortcut(entry.hotkeyLetter.map { KeyEquivalent(Character($0.lowercased())) }, modifiers: [.control, .option])
+            }
+            Divider()
+            Button("Stop All") { moments.stop() }
+            Button("Open Moments Folder") { moments.openFolder() }
+        }
+    }
+}
+
+struct MomentsSection: View {
+    let state: AppState
+    @ObservedObject var moments: MomentLibrary
+
+    var body: some View {
+        Section {
+            if moments.entries.isEmpty {
+                Text("No moments found.").foregroundStyle(.secondary)
+            }
+            ForEach(moments.entries) { entry in
+                DisclosureGroup {
+                    if let text = moments.text(entry.id) {
+                        TextField("Text", text: Binding(get: { text }, set: { moments.setText(entry.id, $0) }), axis: .vertical)
+                            .lineLimit(1...3)
+                    }
+                    ForEach(entry.manifest?.allParams ?? [], id: \.id) { param in
+                        LabeledSlider(title: param.title,
+                                      value: Binding(get: { moments.value(entry.id, param) },
+                                                     set: { moments.setValue(entry.id, param.id, $0) }),
+                                      range: param.lower...param.upper,
+                                      help: param.help ?? "")
+                    }
+                    Button("Reset \(entry.name)") { moments.resetValues(entry.id) }.buttonStyle(.link)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(entry.name)
+                                if let letter = entry.hotkeyLetter {
+                                    Text("⌃⌥" + String(letter)).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
+                            if let description = entry.manifest?.description {
+                                Text(description).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if let error = entry.error {
+                                Text(error).font(.caption.monospaced()).foregroundStyle(.red).textSelection(.enabled).lineLimit(6)
+                            }
+                        }
+                        Spacer()
+                        Button { state.trigger(entry.id) } label: { Image(systemName: "play.fill") }
+                            .buttonStyle(.borderless).help("Play")
+                    }
+                }
+            }
+        } header: {
+            Text("Moments")
+        } footer: {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Moments are short animations written in JavaScript. Add or edit them in the Moments folder: changes reload live.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Open Folder") { moments.openFolder() }.controlSize(.small)
+            }
         }
     }
 }
@@ -250,6 +320,7 @@ struct SettingsView: View {
                 }
 
                 LooksSection(looks: looks)
+                MomentsSection(state: state, moments: state.moments)
 
                 if state.background != .none || looks.needsMask {
                     personDetectionSection
@@ -288,7 +359,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Callouts")
                 } footer: {
-                    Text("From anywhere: ⌃⌥1…9 toggles a callout, ⌃⌥0 types a custom one, ⌃⌥H hides it. ⌃⌥F fireworks, ⌃⌥C confetti.")
+                    Text("From anywhere: ⌃⌥1…9 toggles a callout, ⌃⌥0 types a custom one, ⌃⌥H hides it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -403,14 +474,24 @@ struct SettingsView: View {
                 if let c = state.callouts.first(where: { $0.id.uuidString == id }) { state.toggle(c) }
             }
             HStack {
-                Button("🎆 Fireworks") { state.trigger(.fireworks) }
-                Button("🎉 Confetti") { state.trigger(.confetti) }
                 Spacer()
                 Button("Custom…") { state.showQuickCallout() }
                 Button("Hide Callout") { state.hideCallout() }
             }
+            Text("Moments").font(.headline).padding(.top, 4)
+            QuickMoments(state: state, moments: state.moments)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A play button for each moment, under the preview.
+private struct QuickMoments: View {
+    let state: AppState
+    @ObservedObject var moments: MomentLibrary
+
+    var body: some View {
+        FlowButtons(items: moments.entries.map { ($0.id, $0.name) }) { state.trigger($0) }
     }
 }
 

@@ -17,17 +17,8 @@ final class LookLibrary: ObservableObject {
         var error: String?
         var name: String { manifest?.name ?? id }
 
-        /// The manifest's hotkey letter, unless it's missing, invalid or taken by a built-in shortcut.
-        var hotkeyLetter: Character? {
-            guard let key = manifest?.hotkey?.uppercased(), key.count == 1, let letter = key.first,
-                  HotKeys.letterKeyCodes[letter] != nil, !LookLibrary.reservedHotkeys.contains(letter)
-            else { return nil }
-            return letter
-        }
+        var hotkeyLetter: Character? { PluginFiles.hotkeyLetter(manifest?.hotkey) }
     }
-
-    /// Letters already used by ⌃⌥ shortcuts (confetti, fireworks, hide callout).
-    nonisolated static let reservedHotkeys: Set<Character> = ["C", "F", "H"]
 
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var enabled: [String] {
@@ -43,7 +34,7 @@ final class LookLibrary: ObservableObject {
 
     /// ~/Library/Application Support/CamFX/Looks — looks here override built-ins with the same folder name.
     let userDirectory: URL
-    private let builtInDirectory = Bundle.main.resourceURL?.appendingPathComponent("Looks")
+    private let builtInDirectory = PluginFiles.builtInDirectory("Looks")
     private let renderer: LookRenderer
     private let defaults = UserDefaults.standard
     private let compileQueue = DispatchQueue(label: "camfx.looks.compile", qos: .userInitiated)
@@ -58,15 +49,14 @@ final class LookLibrary: ObservableObject {
         enabled = defaults.stringArray(forKey: "looks.enabled") ?? []
         values = defaults.dictionary(forKey: "looks.values") as? [String: [String: Double]] ?? [:]
         texts = defaults.dictionary(forKey: "looks.texts") as? [String: String] ?? [:]
-        userDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("CamFX/Looks")
+        userDirectory = PluginFiles.userDirectory("Looks")
         let now = CACurrentMediaTime()
         for id in enabled { startTimes[id] = now }
 
         renderer.onFailure = { [weak self] id, message in
             Task { @MainActor in self?.fail(id, message) }
         }
-        installUserDirectory()
+        PluginFiles.installUserDirectory(userDirectory, readmeFrom: builtInDirectory)
         reload()
         // Polling is simple and cheap for a handful of small files, and catches edits inside subfolders.
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -125,15 +115,7 @@ final class LookLibrary: ObservableObject {
 
     /// Rescans both folders; recompiles looks whose files changed (or all, with `force`).
     func reload(force: Bool = false) {
-        var found: [String: (url: URL, builtIn: Bool)] = [:]
-        for (directory, builtIn) in [(builtInDirectory, true), (userDirectory, false)] {
-            guard let directory,
-                  let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])
-            else { continue }
-            for item in items where FileManager.default.fileExists(atPath: item.appendingPathComponent("look.json").path) {
-                found[item.lastPathComponent] = (item, builtIn)
-            }
-        }
+        let found = PluginFiles.scan(builtIn: builtInDirectory, user: userDirectory, manifest: "look.json")
 
         var next: [Entry] = []
         for (id, location) in found {
@@ -169,12 +151,6 @@ final class LookLibrary: ObservableObject {
 
     // MARK: Editing (used by the MCP tools)
 
-    /// Folder names for user looks: lower-case letters, digits, - and _.
-    static func isValidID(_ id: String) -> Bool {
-        !id.isEmpty && id.count <= 64 && id.first != "-"
-            && id.allSatisfy { ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "-" || $0 == "_" }
-    }
-
     /// Reads a look's manifest and shader from disk.
     func files(of id: String) throws -> (manifest: String, source: String, builtIn: Bool) {
         guard let entry = entries.first(where: { $0.id == id }) else { throw MCPToolError("No look named “\(id)”") }
@@ -187,7 +163,7 @@ final class LookLibrary: ObservableObject {
     /// Returns the compiler's error, or nil if it compiled. A failed version is still saved,
     /// and the last good version (if any) keeps running.
     func write(id: String, manifestData: Data, source: String) async throws -> String? {
-        guard Self.isValidID(id) else {
+        guard PluginFiles.isValidID(id) else {
             throw MCPToolError("Invalid id “\(id)”: use lower-case letters, digits, - and _")
         }
         let manifest: LookManifest
@@ -197,9 +173,7 @@ final class LookLibrary: ObservableObject {
             throw MCPToolError("Invalid manifest: \(error)")
         }
         let directory = userDirectory.appendingPathComponent(id)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try manifestData.write(to: directory.appendingPathComponent("look.json"), options: .atomic)
-        try Data(source.utf8).write(to: directory.appendingPathComponent("look.metal"), options: .atomic)
+        try PluginFiles.write(directory, files: [("look.json", manifestData), ("look.metal", Data(source.utf8))])
         // Record the new files so the poller doesn't compile them a second time.
         fingerprints[id] = Self.fingerprint(directory)
         let entry = Entry(id: id, directory: directory, builtIn: false, manifest: manifest,
@@ -283,21 +257,6 @@ final class LookLibrary: ObservableObject {
     }
 
     private static func fingerprint(_ directory: URL) -> String {
-        ["look.json", "look.metal"].map { name in
-            let attributes = try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(name).path)
-            let date = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            let size = attributes?[.size] as? Int ?? -1
-            return "\(date):\(size)"
-        }.joined(separator: "|")
-    }
-
-    /// Creates the user folder and keeps the API reference in it current.
-    private func installUserDirectory() {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: userDirectory, withIntermediateDirectories: true)
-        guard let readme = builtInDirectory?.appendingPathComponent("README.md"),
-              let data = try? Data(contentsOf: readme) else { return }
-        let target = userDirectory.appendingPathComponent("README.md")
-        if (try? Data(contentsOf: target)) != data { try? data.write(to: target) }
+        PluginFiles.fingerprint(directory, files: ["look.json", "look.metal"])
     }
 }

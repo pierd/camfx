@@ -1,0 +1,10 @@
+{
+  "name": "Fireworks",
+  "description": "Rockets launch and burst into sparks.",
+  "hotkey": "F",
+  "duration": 4.5,
+  "params": [
+    { "id": "bursts", "name": "Bursts", "min": 1, "max": 15, "default": 7 },
+    { "id": "sparks", "name": "Sparks per burst", "min": 20, "max": 200, "default": 90 }
+  ]
+}

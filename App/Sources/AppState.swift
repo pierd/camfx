@@ -22,8 +22,9 @@ final class AppState: ObservableObject {
     let extensionManager = ExtensionManager()
     let preview = PreviewModel()
     private(set) lazy var looks = LookLibrary(renderer: pipeline.looks)
-    private var lookHotKeys: [String: UInt32] = [:]
-    private var lookHotKeyLetters: [String: Character] = [:]
+    private(set) lazy var moments = MomentLibrary(overlay: pipeline.overlay)
+    /// Registered ⌃⌥<letter> hotkeys for looks and moments ("look:<id>" / "moment:<id>" → letter, hotkey id).
+    private var pluginHotKeys: [String: (letter: Character, id: UInt32)] = [:]
     private var mcpServer: MCPServer?
     /// An agent asked for a snapshot: keep the camera running until then.
     private var agentAwakeUntil = Date.distantPast
@@ -152,9 +153,9 @@ final class AppState: ObservableObject {
         loadBackgroundImage()
         refreshDevices()
         registerHotKeys()
-        looks.$entries
+        looks.$entries.combineLatest(moments.$entries)
             .receive(on: RunLoop.main)
-            .sink { [weak self] in self?.syncLookHotKeys($0) }
+            .sink { [weak self] in self?.syncPluginHotKeys(looks: $0, moments: $1) }
             .store(in: &cancellables)
 
         NotificationCenter.default.addObserver(forName: AVCaptureDevice.wasConnectedNotification, object: nil, queue: .main) { [weak self] _ in
@@ -186,7 +187,13 @@ final class AppState: ObservableObject {
 
     // MARK: Actions
 
-    func trigger(_ effect: EffectKind) { pipeline.overlay.trigger(effect) }
+    func trigger(_ moment: String) {
+        do {
+            try moments.trigger(moment)
+        } catch {
+            log.error("moment \(moment, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
     func toggle(_ callout: Callout) { pipeline.overlay.toggle(callout) }
     func hideCallout() { pipeline.overlay.hideCallout() }
     func showQuickCallout() { quickCallout.show(state: self) }
@@ -348,7 +355,7 @@ final class AppState: ObservableObject {
     }
 
     private func registerHotKeys() {
-        // ⌃⌥1…9 → callout N, ⌃⌥0 → custom callout, ⌃⌥H hide, ⌃⌥F fireworks, ⌃⌥C confetti
+        // ⌃⌥1…9 → callout N, ⌃⌥0 → custom callout, ⌃⌥H hide. Looks and moments add their own letters.
         for (index, keyCode) in HotKeys.digitKeyCodes.enumerated() {
             hotKeys.register(keyCode: keyCode) { [weak self] in
                 MainActor.assumeIsolated {
@@ -359,25 +366,31 @@ final class AppState: ObservableObject {
         }
         hotKeys.register(keyCode: kVK_ANSI_0) { [weak self] in MainActor.assumeIsolated { self?.showQuickCallout() } }
         hotKeys.register(keyCode: kVK_ANSI_H) { [weak self] in MainActor.assumeIsolated { self?.hideCallout() } }
-        hotKeys.register(keyCode: kVK_ANSI_F) { [weak self] in MainActor.assumeIsolated { self?.trigger(.fireworks) } }
-        hotKeys.register(keyCode: kVK_ANSI_C) { [weak self] in MainActor.assumeIsolated { self?.trigger(.confetti) } }
     }
 
-    /// ⌃⌥<letter> for each look whose manifest names a hotkey.
-    private func syncLookHotKeys(_ entries: [LookLibrary.Entry]) {
+    /// ⌃⌥<letter> for each look (toggles it) and moment (triggers it) whose manifest names a hotkey.
+    /// If two want the same letter, looks win, then the first by id.
+    private func syncPluginHotKeys(looks lookEntries: [LookLibrary.Entry], moments momentEntries: [MomentLibrary.Entry]) {
         var wanted: [String: Character] = [:]
-        for entry in entries {
-            if let letter = entry.hotkeyLetter { wanted[entry.id] = letter }
+        var taken: Set<Character> = []
+        let candidates = lookEntries.sorted { $0.id < $1.id }.map { ("look:" + $0.id, $0.hotkeyLetter) }
+            + momentEntries.sorted { $0.id < $1.id }.map { ("moment:" + $0.id, $0.hotkeyLetter) }
+        for (key, letter) in candidates {
+            guard let letter, !taken.contains(letter) else { continue }
+            taken.insert(letter)
+            wanted[key] = letter
         }
-        guard wanted != lookHotKeyLetters else { return }
-        lookHotKeys.values.forEach(hotKeys.unregister)
-        lookHotKeys = [:]
-        lookHotKeyLetters = wanted
-        for (id, letter) in wanted {
+        guard wanted != pluginHotKeys.mapValues(\.letter) else { return }
+        pluginHotKeys.values.forEach { hotKeys.unregister($0.id) }
+        pluginHotKeys = [:]
+        for (key, letter) in wanted {
             guard let code = HotKeys.letterKeyCodes[letter] else { continue }
-            lookHotKeys[id] = hotKeys.register(keyCode: code) { [weak self] in
-                MainActor.assumeIsolated { self?.looks.toggle(id) }
+            let id = String(key.split(separator: ":", maxSplits: 1)[1])
+            let isLook = key.hasPrefix("look:")
+            let registered = hotKeys.register(keyCode: code) { [weak self] in
+                MainActor.assumeIsolated { isLook ? self?.looks.toggle(id) : self?.trigger(id) }
             }
+            if let registered { pluginHotKeys[key] = (letter, registered) }
         }
     }
 

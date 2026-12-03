@@ -62,14 +62,14 @@ final class Pipeline {
             let mask = activeLooks.contains(where: { $0.compiled.manifest.needsMask }) ? maskPool.flatMap(Self.makeBuffer) : nil
             let face = compositor.render(camera: cameraFrame, screen: s.background == .screen ? screen.latest : nil, settings: s,
                                          into: composited, cameraOut: cameraCopy, maskOut: mask,
-                                         detectFace: activeLooks.contains(where: { $0.compiled.manifest.needsFace }))
+                                         detectFace: activeLooks.contains(where: { $0.compiled.manifest.needsFace }) || overlay.needsFace)
 
             var out = composited
             if let cameraCopy {
                 out = looks.render(activeLooks, frame: composited, camera: cameraCopy, mask: mask, face: face,
                                    pool: pool, now: CACurrentMediaTime())
             }
-            overlay.render(on: out, settings: s)
+            overlay.render(on: out, settings: s, face: face)
             sink.send(out)
             lock.withLock { _latest = (out, CACurrentMediaTime()) }
 

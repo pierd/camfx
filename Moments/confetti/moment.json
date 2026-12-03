@@ -1,0 +1,9 @@
+{
+  "name": "Confetti",
+  "description": "A shower of tumbling paper confetti.",
+  "hotkey": "C",
+  "duration": 5.5,
+  "params": [
+    { "id": "pieces", "name": "Pieces", "min": 20, "max": 500, "default": 180 }
+  ]
+}
